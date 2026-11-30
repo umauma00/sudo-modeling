@@ -1,0 +1,1070 @@
+// sudo-board panel. Plain DOM, no framework, no build step.
+//
+// The server owns the board. This file renders it, keeps what the person is
+// typing safe across live updates, and posts answers back as they are made.
+(() => {
+  "use strict";
+
+  const params = new URLSearchParams(location.search);
+  const boardId = params.get("board") || "default";
+  const query = `board=${encodeURIComponent(boardId)}&t=${encodeURIComponent(params.get("t") || "")}`;
+
+  const KINDS = {
+    S: { word: "範囲", name: "システム関連図", hint: "誰が使い、何とつながるかを描く図です。" },
+    U: { word: "操作", name: "ユースケース図", hint: "誰がどんな操作をするかを描く図です。" },
+    O: { word: "具体例", name: "オブジェクト図", hint: "具体例でモデルを確かめる図です。" },
+    D: { word: "概念", name: "ドメインモデル図", hint: "概念とルールをまとめる図です。" },
+  };
+  const TABS = ["S", "U", "O", "D", "terms", "summary", "spec"];
+  const TAB_LABEL = { terms: "用語", summary: "まとめ", spec: "仕様" };
+  // Where the board should stand for each stage the agent reports.
+  const STAGE_TAB = { review: "summary", handoff: "spec" };
+  const CONFIDENCE = {
+    confirmed: { label: "確認済み", tone: "ok" },
+    hypothesis: { label: "仮置き", tone: "pencil" },
+    unverified: { label: "未確認", tone: "quiet" },
+  };
+
+  const el = {
+    title: document.getElementById("title"),
+    meter: document.getElementById("meter"),
+    tabs: document.getElementById("tabs"),
+    stageNote: document.getElementById("stage-note"),
+    main: document.getElementById("main"),
+    comment: document.getElementById("comment"),
+    status: document.getElementById("status"),
+    send: document.getElementById("send"),
+  };
+
+  let board = null;
+  let serverStatus = { state: "idle", message: "" };
+  let localMessage = null;
+  let activeTab = "S";
+  let lastStage = null;
+  let sending = false;
+  let confirmingSpec = false;
+  let approvingSpec = false;
+  let theme = currentTheme();
+  let mermaidTheme = null;
+  let renderChain = Promise.resolve();
+  let mermaidSeq = 0;
+
+  const drafts = new Map(); // input key -> text typed but not yet echoed back by the server
+  const timers = new Map();
+  const openDetails = new Set();
+  const svgCache = new Map(); // diagram id -> { rev, source, theme, svg, error }
+  const rendering = new Set();
+  const reported = new Set(); // "id\nrev" of drawings whose result the server has been told
+  const fitReported = new Set();
+  const saves = new Set(); // answers and verdicts on their way to the server
+  const fresh = new Set();
+  const seenRevs = new Map();
+  const sizeChoice = new Map(); // diagram id -> "whole" | "full", once the person has picked one
+
+  // ---------- DOM helper ----------
+
+  function h(tag, props = {}, ...children) {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(props)) {
+      if (value === undefined || value === null || value === false) continue;
+      if (key === "class") node.className = value;
+      else if (key === "text") node.textContent = value;
+      else if (key === "dataset") {
+        for (const [name, data] of Object.entries(value)) if (data !== undefined && data !== null) node.dataset[name] = data;
+      } else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+      else if (value === true) node.setAttribute(key, "");
+      else node.setAttribute(key, value);
+    }
+    for (const child of children.flat(Infinity)) {
+      if (child === null || child === undefined || child === false) continue;
+      node.append(child.nodeType ? child : document.createTextNode(String(child)));
+    }
+    return node;
+  }
+
+  function details(key, className, summary, ...children) {
+    const node = h("details", { class: className, open: openDetails.has(key) }, h("summary", { text: summary }), ...children);
+    node.addEventListener("toggle", () => (node.open ? openDetails.add(key) : openDetails.delete(key)));
+    return node;
+  }
+
+  // ---------- Server calls ----------
+
+  async function post(path, body, timeoutMs = 15000) {
+    // Never leave the person looking at "送信中…" for good.
+    const control = new AbortController();
+    const timer = setTimeout(() => control.abort(), timeoutMs);
+    try {
+      const res = await fetch(`${path}?${query}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+        signal: control.signal,
+      });
+      let data = {};
+      try {
+        data = await res.json();
+      } catch {
+        // Non-JSON error body.
+      }
+      if (!res.ok && data.ok !== false) data = { ok: false, message: `保存できませんでした（HTTP ${res.status}）。` };
+      return data;
+    } catch {
+      if (control.signal.aborted) return { ok: false, message: "応答がありませんでした。チャットに届いているかを確かめてから、必要ならもう一度試してください。" };
+      return { ok: false, message: "ボードに接続できません。パネルを開き直してください。" };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function track(promise) {
+    saves.add(promise);
+    promise.finally(() => saves.delete(promise));
+    return promise;
+  }
+
+  function debounce(key, fn, ms) {
+    clearTimeout(timers.get(key));
+    timers.set(
+      key,
+      setTimeout(() => {
+        timers.delete(key);
+        fn();
+      }, ms),
+    );
+  }
+
+  async function saveAnswer(questionId, choice, other) {
+    const result = await track(post("/api/answer", { questionId, choice, other }));
+    if (result.ok === false) showLocal(result.message, "error");
+  }
+
+  async function saveAssumption(id, status, comment) {
+    const body = { id, status };
+    if (comment !== undefined) body.comment = comment;
+    const result = await track(post("/api/assumption", body));
+    if (result.ok === false) showLocal(result.message, "error");
+  }
+
+  // ---------- Board facts ----------
+
+  function diagramIds() {
+    return new Set(board.diagrams.map((d) => d.id));
+  }
+
+  // What stands between one drawing and "settled":
+  //   open    - nobody has judged it yet: hypotheses, unanswered questions, decisions not confirmed
+  //   waiting - the person has spoken and the agent has yet to work it in: "違う", answers not yet closed
+  // A drawing is settled only when everything attached to it was confirmed by a person.
+  function diagramState(diagram) {
+    const assumptions = board.assumptions.filter((a) => a.ref === diagram.id);
+    const questions = board.questions.filter((q) => q.ref === diagram.id);
+    const decisions = board.decisions.filter((d) => d.ref === diagram.id && d.confidence !== "confirmed");
+    const open = assumptions.filter((a) => a.status === "hypothesis").length + questions.filter((q) => !q.closed && !q.answer).length + decisions.length;
+    const waiting = assumptions.filter((a) => a.status === "rejected").length + questions.filter((q) => !q.closed && q.answer).length;
+    return { assumptions, questions, decisions, open, waiting, settled: assumptions.length + questions.length > 0 && open === 0 && waiting === 0 };
+  }
+
+  function looseItems() {
+    const ids = diagramIds();
+    const loose = (entry) => !entry.ref || !ids.has(entry.ref);
+    return { assumptions: board.assumptions.filter(loose), questions: board.questions.filter(loose) };
+  }
+
+  function openCountOfKind(kind) {
+    return board.diagrams.filter((d) => d.kind === kind).reduce((sum, diagram) => sum + diagramState(diagram).open, 0);
+  }
+
+  function totalOpen() {
+    return board.counts.open;
+  }
+
+  function unsentCount() {
+    return board.questions.filter((q) => q.unsent).length + board.assumptions.filter((a) => a.unsent).length;
+  }
+
+  // ---------- Mermaid ----------
+
+  function currentTheme() {
+    return matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  }
+
+  function initMermaid() {
+    const css = getComputedStyle(document.documentElement);
+    const v = (name) => css.getPropertyValue(name).trim();
+    window.mermaid.initialize({
+      startOnLoad: false,
+      securityLevel: "strict",
+      theme: "base",
+      look: "classic",
+      fontFamily: v("--font"),
+      flowchart: { useMaxWidth: true, curve: "basis" },
+      class: { useMaxWidth: true, hideEmptyMembersBox: true },
+      themeVariables: {
+        darkMode: theme === "dark",
+        fontFamily: v("--font"),
+        fontSize: "13px",
+        background: v("--paper"),
+        primaryColor: v("--panel"),
+        primaryTextColor: v("--ink"),
+        primaryBorderColor: v("--line-strong"),
+        secondaryColor: v("--panel"),
+        tertiaryColor: v("--paper"),
+        lineColor: v("--muted"),
+        textColor: v("--ink"),
+        mainBkg: v("--panel"),
+        nodeBorder: v("--line-strong"),
+        clusterBkg: v("--paper"),
+        clusterBorder: v("--line-strong"),
+        titleColor: v("--muted"),
+        edgeLabelBackground: v("--paper"),
+        noteBkgColor: v("--pencil-wash"),
+        noteBorderColor: v("--pencil"),
+        noteTextColor: v("--ink"),
+        classText: v("--ink"),
+      },
+    });
+    mermaidTheme = theme;
+  }
+
+  // A drawing is shown whole when its labels stay readable at that size. When fitting it into
+  // the panel would shrink them below about 9px, it is shown at full size instead and its frame
+  // scrolls sideways. The link under the drawing switches between the two.
+  const READABLE = 0.7;
+
+  function sizeDiagrams() {
+    for (const figure of el.main.querySelectorAll(".sb-figure")) {
+      const holder = figure.querySelector(".sb-diagram-svg");
+      const svg = holder?.querySelector("svg");
+      const button = figure.querySelector(".sb-zoom");
+      const natural = Number(holder?.dataset.natural) || 0;
+      const room = holder ? holder.clientWidth - 24 : 0;
+      if (!svg || !button || !natural || room <= 0) continue;
+      const fit = Math.min(1, room / natural);
+      holder.dataset.fit = fit.toFixed(2);
+      const diagram = board?.diagrams.find((d) => d.id === holder.dataset.diagram);
+      const fitKey = diagram ? `${diagram.id}\n${diagram.rev}` : null;
+      if (fitKey && reported.has(fitKey) && !fitReported.has(fitKey) && svgCache.get(diagram.id)?.rev === diagram.rev) {
+        fitReported.add(fitKey);
+        void post("/api/render-result", { id: diagram.id, rev: diagram.rev, ok: true, fit: Number(holder.dataset.fit) });
+      }
+      const choice = sizeChoice.get(holder.dataset.diagram) || (fit < READABLE ? "full" : "whole");
+      const full = choice === "full" && fit < 1;
+      svg.style.width = full ? `${Math.ceil(natural)}px` : "";
+      svg.style.maxWidth = full ? "none" : `${natural}px`;
+      holder.dataset.zoom = String(full);
+      // Nothing to switch when the whole drawing is already (almost) at full size.
+      button.hidden = fit > 0.87;
+      const hint = figure.querySelector(".sb-scroll-hint");
+      if (hint) hint.hidden = !full;
+      button.textContent = full ? "全体を見る" : "拡大する";
+      button.dataset.next = full ? "whole" : "full";
+    }
+  }
+
+  function fillDiagram(holder, entry) {
+    if (entry.error) {
+      holder.replaceChildren(
+        h(
+          "div",
+          { class: "sb-diagram-error" },
+          h("strong", { text: "この図は描けませんでした（Mermaid の記法エラー）。" }),
+          h("span", { text: "エラーの内容はエージェントに伝わります。直った図が届くまでお待ちください。" }),
+          h("code", { text: entry.error }),
+        ),
+      );
+    } else {
+      // Mermaid's own SVG output; labels are sanitized by securityLevel "strict".
+      holder.innerHTML = entry.svg;
+      holder.dataset.natural = String(parseFloat(holder.querySelector("svg")?.style.maxWidth) || 0);
+      // The elements of a drawing can be commented on; make them reachable without a mouse.
+      let first = true;
+      for (const node of holder.querySelectorAll("g.node, g.cluster")) {
+        const label = nodeLabel(node);
+        if (!label) continue;
+        node.setAttribute("tabindex", first ? "0" : "-1");
+        first = false;
+        node.setAttribute("role", "button");
+        node.setAttribute("aria-label", `「${label}」にコメントする`);
+      }
+    }
+  }
+
+  function queueRender(diagram) {
+    const { id, rev, mermaid: source } = diagram;
+    const renderTheme = theme;
+    const wanted = `${id}\n${rev}\n${renderTheme}`;
+    if (rendering.has(wanted)) return;
+    rendering.add(wanted);
+    renderChain = renderChain.then(async () => {
+      let entry;
+      const renderId = `sudo-m${++mermaidSeq}`;
+      try {
+        if (mermaidTheme !== renderTheme) initMermaid();
+        await window.mermaid.parse(source);
+        const { svg } = await window.mermaid.render(renderId, source);
+        entry = { rev, source, theme: renderTheme, svg, error: null };
+      } catch (error) {
+        entry = { rev, source, theme: renderTheme, svg: null, error: String(error?.message || error).slice(0, 600) };
+      }
+      document.getElementById(`d${renderId}`)?.remove();
+      document.getElementById(renderId)?.remove();
+      rendering.delete(wanted);
+
+      const current = board?.diagrams.find((d) => d.id === id);
+      if (!current || current.rev !== rev || current.mermaid !== source || renderTheme !== theme) return;
+      svgCache.set(id, entry);
+      for (const holder of el.main.querySelectorAll(".sb-diagram-svg")) {
+        if (holder.dataset.diagram === id) fillDiagram(holder, entry);
+      }
+      sizeDiagrams();
+      const reportKey = `${id}\n${rev}`;
+      if (!reported.has(reportKey)) {
+        reported.add(reportKey);
+        // "fit" tells the agent how far the drawing had to shrink to fit this panel (1 = not at all).
+        // A drawing on another tab is drawn all the same, so that an error in it is reported,
+        // but it has no size to measure yet.
+        const shown = [...el.main.querySelectorAll(".sb-diagram-svg")].find((holder) => holder.dataset.diagram === id);
+        const fit = entry.error || !shown?.dataset.fit ? undefined : Number(shown.dataset.fit);
+        if (fit !== undefined) fitReported.add(reportKey);
+        void post("/api/render-result", { id, rev, ok: !entry.error, error: entry.error, fit });
+      }
+    });
+  }
+
+  function diagramBody(diagram) {
+    const holder = h("div", { class: "sb-diagram-svg", dataset: { diagram: diagram.id } });
+    const cached = svgCache.get(diagram.id);
+    if (cached && cached.rev === diagram.rev && cached.source === diagram.mermaid && cached.theme === theme) {
+      fillDiagram(holder, cached);
+    } else {
+      // Keep showing the previous drawing while the new one is prepared.
+      if (cached && !cached.error && cached.theme === theme) fillDiagram(holder, cached);
+      else holder.append(h("p", { class: "sb-diagram-wait", text: "図を描いています…" }));
+      queueRender(diagram);
+    }
+    return holder;
+  }
+
+  // ---------- Assumptions and questions ----------
+
+  function textInput(key, serverValue, placeholder, commit) {
+    if (drafts.get(key) === serverValue) drafts.delete(key);
+    const input = h("input", { class: "sb-text-input", type: "text", placeholder, "aria-label": placeholder, maxlength: "600", dataset: { key } });
+    input.value = drafts.has(key) ? drafts.get(key) : serverValue;
+    input.addEventListener("input", () => {
+      drafts.set(key, input.value);
+      debounce(key, () => commit(input.value), 700);
+      renderSend();
+    });
+    input.addEventListener("change", () => {
+      clearTimeout(timers.get(key));
+      timers.delete(key);
+      commit(input.value);
+    });
+    return input;
+  }
+
+  function assumptionItem(a) {
+    const toggle = (status) => saveAssumption(a.id, a.status === status ? "hypothesis" : status);
+    const note = a.unsent
+      ? h("span", { class: "sb-tag", dataset: { tone: "action" }, text: "未送信" })
+      : a.status === "hypothesis"
+        ? h("span", { class: "sb-tag", text: "仮説" })
+        : a.statusBy !== "user"
+          ? h("span", { class: "sb-tag", text: "チャットで反映" })
+          : h("span", { class: "sb-tag", text: a.status === "rejected" ? "送信済み。エージェントの反映待ちです" : "送信済み" });
+    return h(
+      "li",
+      { class: "sb-assumption", dataset: { status: a.status } },
+      h("p", { class: "sb-item-text", text: a.text }),
+      a.note ? h("p", { class: "sb-item-note", text: a.note }) : null,
+      a.notice ? h("p", { class: "sb-item-note", dataset: { tone: "action" }, text: a.notice }) : null,
+      h(
+        "div",
+        { class: "sb-item-row" },
+        h("button", {
+          class: "sb-choice",
+          type: "button",
+          text: "合っている",
+          "aria-pressed": String(a.status === "confirmed"),
+          dataset: { verdict: "confirmed", key: `a:${a.id}:ok` },
+          onclick: () => toggle("confirmed"),
+        }),
+        h("button", {
+          class: "sb-choice",
+          type: "button",
+          text: "違う",
+          "aria-pressed": String(a.status === "rejected"),
+          dataset: { verdict: "rejected", key: `a:${a.id}:no` },
+          onclick: () => toggle("rejected"),
+        }),
+        note,
+      ),
+      a.status === "rejected"
+        ? textInput(`a:${a.id}`, a.comment || "", "どう違うか（任意）", (value) => {
+            const latest = board?.assumptions.find((entry) => entry.id === a.id);
+            if (latest?.status === "rejected") saveAssumption(a.id, "rejected", value);
+          })
+        : null,
+    );
+  }
+
+  function questionItem(q) {
+    const key = `q:${q.id}`;
+    const latest = () => board?.questions.find((entry) => entry.id === q.id);
+    const typed = () => (drafts.has(key) ? drafts.get(key) : latest()?.answer?.other || "");
+    const choice = q.answer?.choice ?? null;
+    return h(
+      "li",
+      { class: "sb-question" },
+      h("p", { class: "sb-item-text", text: q.text }),
+      q.why ? h("p", { class: "sb-item-note", text: q.why }) : null,
+      q.notice ? h("p", { class: "sb-item-note", dataset: { tone: "action" }, text: q.notice }) : null,
+      q.options.length
+        ? h(
+            "div",
+            { class: "sb-options", role: "group", "aria-label": "選択肢" },
+            q.options.map((option, index) =>
+              h(
+                "button",
+                {
+                  class: "sb-choice",
+                  type: "button",
+                  "aria-pressed": String(choice === index),
+                  dataset: { key: `${key}:${index}` },
+                  onclick: () => saveAnswer(q.id, (latest()?.answer?.choice ?? null) === index ? null : index, typed()),
+                },
+                h("span", { text: option }),
+                q.recommended === index ? h("span", { class: "sb-tag", text: "推奨" }) : null,
+              ),
+            ),
+          )
+        : null,
+      q.allowOther !== false
+        ? textInput(key, q.answer?.other || "", q.options.length ? "どれでもない場合や補足" : "回答を書く", (value) =>
+            saveAnswer(q.id, latest()?.answer?.choice ?? null, value),
+          )
+        : null,
+      q.answer || q.unsent
+        ? h(
+            "div",
+            { class: "sb-item-row" },
+            h("span", { class: "sb-tag", dataset: { tone: q.unsent ? "action" : undefined }, text: q.unsent ? (q.answer ? "未送信" : "回答の取り消しが未送信") : "送信済み。エージェントの反映待ちです" }),
+          )
+        : null,
+    );
+  }
+
+  function answerLabel(q) {
+    const chosen = Number.isInteger(q.answer?.choice) ? q.options[q.answer.choice] : "";
+    const other = q.answer?.other || "";
+    if (chosen && other) return `${chosen}（${other}）`;
+    return chosen || other || "回答なし";
+  }
+
+  function itemsFor(key, assumptions, questions, assumptionTitle, questionTitle, decisions = []) {
+    const open = questions.filter((q) => !q.closed);
+    const closed = questions.filter((q) => q.closed);
+    if (!assumptions.length && !questions.length && !decisions.length) return null;
+    return h(
+      "div",
+      { class: "sb-items" },
+      assumptions.length ? h("div", { class: "sb-group" }, h("h3", { text: assumptionTitle }), h("ul", {}, assumptions.map(assumptionItem))) : null,
+      open.length ? h("div", { class: "sb-group" }, h("h3", { text: questionTitle }), h("ul", {}, open.map(questionItem))) : null,
+      decisions.length ? h("div", { class: "sb-group" }, h("h3", { text: "この図の、確かめていない決定" }), h("ul", { class: "sb-plain-list" }, decisions.map((d) => decisionRow(d, false)))) : null,
+      closed.length
+        ? details(
+            `closed:${key}`,
+            "sb-closed",
+            `反映済みの質問 ${closed.length} 件`,
+            h("ul", {}, closed.map((q) => h("li", {}, h("strong", { text: answerLabel(q) }), ` ← ${q.text}`))),
+          )
+        : null,
+    );
+  }
+
+  function looseBlock() {
+    const loose = looseItems();
+    const items = itemsFor("loose", loose.assumptions, loose.questions, "図をまたぐ仮定", "図をまたぐ質問");
+    return items ? h("div", { class: "sb-block" }, items) : null;
+  }
+
+  // ---------- Diagram tabs ----------
+
+  function diagramBlock(diagram) {
+    const { assumptions, questions, decisions, open, waiting, settled } = diagramState(diagram);
+    // A drawing read from the existing code is a reading, not a proposal.
+    const lead = diagram.asIs ? "読み取り" : "叩き台";
+    const state = settled
+      ? { tone: "ok", text: "未確認なし" }
+      : { tone: "pencil", text: [lead, open ? `未確認 ${open}` : null, waiting ? `反映待ち ${waiting}` : null].filter(Boolean).join(" ") };
+    const rawTitle = diagram.title || diagram.id;
+    const title = diagram.asIs && !rawTitle.startsWith("現状") ? `現状: ${rawTitle}` : rawTitle;
+    const figure = h(
+      "section",
+      { class: "sb-figure", "aria-label": title, dataset: { settled: String(settled), fresh: fresh.has(diagram.id) ? "true" : undefined } },
+      h("div", { class: "sb-figure-head" }, h("h2", { text: title }), h("span", { class: "sb-state", dataset: { tone: state.tone }, text: state.text })),
+      diagram.caption ? h("p", { class: "sb-caption", text: diagram.caption }) : null,
+      h("div", { class: "sb-frame" }, diagramBody(diagram)),
+      h(
+        "div",
+        { class: "sb-figure-foot" },
+        details(`source:${diagram.id}`, "sb-source", "Mermaid を見る", h("pre", { text: diagram.mermaid })),
+        h("span", { class: "sb-scroll-hint", hidden: true, text: "横にスクロールできます" }),
+        h("button", {
+          class: "sb-link sb-zoom",
+          type: "button",
+          hidden: true,
+          text: "拡大する",
+          dataset: { key: `zoom:${diagram.id}` },
+          onclick: (event) => {
+            sizeChoice.set(diagram.id, event.currentTarget.dataset.next);
+            sizeDiagrams();
+          },
+        }),
+      ),
+    );
+    const items = itemsFor(diagram.id, assumptions, questions, "この図に置いた仮定", "この図への質問", decisions);
+    return h("div", { class: items ? "sb-block sb-with-items" : "sb-block", dataset: { block: diagram.id } }, figure, items);
+  }
+
+  function kindView(kind) {
+    const info = KINDS[kind];
+    // The current state (as-is) reads first, the proposal after it.
+    const ofKind = board.diagrams.filter((d) => d.kind === kind);
+    const diagrams = [...ofKind.filter((d) => d.asIs), ...ofKind.filter((d) => !d.asIs)];
+    if (diagrams.length) return [diagrams.map(diagramBlock), looseBlock()];
+    return [
+      h(
+        "div",
+        { class: "sb-empty" },
+        h("strong", { text: `${info.name}（${kind}）はまだありません。` }),
+        info.hint,
+        board.diagrams.length ? "エージェントがこの工程に進むと、ここに叩き台が出ます。" : "チャットで「〇〇の要望を整理したい」と伝えると、ここに叩き台の図が出ます。",
+      ),
+      looseBlock(),
+    ];
+  }
+
+  // ---------- Glossary, summary ----------
+
+  function termsView() {
+    const head = h("div", { class: "sb-view-head" }, h("h2", { text: "用語" }), h("p", { text: "会話・図・コードで同じ言葉を使うための一覧です。" }));
+    if (!board.glossary.length) {
+      return [head, h("div", { class: "sb-empty" }, h("strong", { text: "用語はまだありません。" }), "図に出てきた言葉を、エージェントがここにまとめます。")];
+    }
+    return [
+      head,
+      h(
+        "table",
+        { class: "sb-terms" },
+        h("thead", {}, h("tr", {}, h("th", { scope: "col", text: "用語" }), h("th", { scope: "col", text: "英語名" }), h("th", { scope: "col", text: "意味" }))),
+        h(
+          "tbody",
+          {},
+          board.glossary.map((entry) =>
+            h(
+              "tr",
+              { dataset: { status: entry.status } },
+              h("td", { class: "sb-term", text: entry.status === "candidate" ? `${entry.term}（候補）` : entry.term }),
+              h("td", { class: "sb-en", text: entry.en || "" }),
+              h("td", { text: entry.definition || "" }),
+            ),
+          ),
+        ),
+      ),
+    ];
+  }
+
+  function jumpButton(ref) {
+    const diagram = ref ? board.diagrams.find((d) => d.id === ref) : null;
+    if (!diagram) return null;
+    return h("button", { class: "sb-link sb-jump", type: "button", text: `${diagram.kind} の図を見る`, onclick: () => selectTab(diagram.kind, diagram.id) });
+  }
+
+  function summaryRow(label, tone, text, who, ref) {
+    return h("li", {}, h("span", { class: "sb-label", dataset: { tone }, text: label }), h("span", { class: "sb-item-text" }, text, who ? h("span", { class: "sb-who", text: who }) : null), jumpButton(ref));
+  }
+
+  function decisionRow(d, withJump = true) {
+    const c = CONFIDENCE[d.confidence] || CONFIDENCE.unverified;
+    return summaryRow(c.label, c.tone, d.text, d.by, withJump ? d.ref : null);
+  }
+
+  function summaryView() {
+    const ids = diagramIds();
+    const hypotheses = board.assumptions.filter((a) => a.status === "hypothesis" && ids.has(a.ref));
+    const unanswered = board.questions.filter((q) => !q.closed && !q.answer && ids.has(q.ref));
+    const loose = looseBlock();
+    // A decision is only decided once a person confirmed it. Until then it belongs up here.
+    const undecided = board.decisions.filter((d) => d.confidence !== "confirmed");
+    const decided = board.decisions.filter((d) => d.confidence === "confirmed");
+    const openList = [
+      ...hypotheses.map((a) => summaryRow("仮説", "pencil", a.text, null, a.ref)),
+      ...unanswered.map((q) => summaryRow("質問", "action", q.text, null, q.ref)),
+      ...undecided.map((d) => decisionRow(d)),
+    ];
+    return [
+      h("div", { class: "sb-view-head" }, h("h2", { text: "まだ決まっていないこと" }), h("p", { text: "人が確かめていないことの一覧です。ここが空になるまで、図は叩き台です。" })),
+      openList.length
+        ? h("ul", { class: "sb-plain-list" }, openList)
+        : loose
+          ? null
+          : h("div", { class: "sb-empty" }, h("strong", { text: "未確認の項目はありません。" }), "新しい図や質問が届くと、ここに並びます。"),
+      loose,
+      h(
+        "div",
+        { class: "sb-block" },
+        h("div", { class: "sb-view-head" }, h("h2", { text: "決まったこと" }), h("p", { text: "人が確かめたことを、誰が確かめたかと一緒に残します。" })),
+        decided.length
+          ? h("ul", { class: "sb-plain-list" }, decided.map((d) => decisionRow(d)))
+          : h("div", { class: "sb-empty" }, h("strong", { text: "確かめた決定はまだありません。" }), "質問に答えて送ると、エージェントがここに記録します。"),
+      ),
+    ];
+  }
+
+  // ---------- Handoff spec ----------
+
+  const SPEC_ID = /^\s*(?:[-*]\s+|\d+\.\s+)?(?:\*\*)?\[?([A-Z]{1,3}\d+)\b/;
+
+  // The spec is plain text for an implementing agent. It is shown as written,
+  // line by line, so that what a person approves is exactly what gets handed over.
+  function specLines(text) {
+    let fenced = false;
+    return text.split("\n").map((line) => {
+      if (/^\s*```/.test(line)) {
+        fenced = !fenced;
+        return h("p", { class: "sb-spec-line sb-spec-code", text: line });
+      }
+      if (fenced) return h("p", { class: "sb-spec-line sb-spec-code", text: line || " " });
+      const heading = /^(#{1,4})\s+(.*)$/.exec(line);
+      if (heading) return h("p", { class: "sb-spec-line sb-spec-heading", dataset: { level: String(heading[1].length) } }, h("span", { class: "sb-spec-mark", text: `${heading[1]} ` }), heading[2]);
+      if (!line.trim()) return h("p", { class: "sb-spec-line sb-spec-gap", text: " " });
+      const id = SPEC_ID.exec(line)?.[1];
+      // A numbered item can be commented on, with the mouse or the keyboard.
+      return h("p", { class: "sb-spec-line", dataset: { specId: id }, tabindex: id ? "0" : undefined, role: id ? "button" : undefined, title: id ? `${id} にコメントする` : undefined, text: line });
+    });
+  }
+
+  // Copies the text itself, never the way it is laid out on screen: what is pasted has to
+  // be the spec character for character.
+  function copyBySelection(text) {
+    const area = h("textarea", { readonly: true, tabindex: "-1", "aria-hidden": "true" });
+    // Off screen, and with white space kept as written: a collapsing style would strip the
+    // indentation out of what gets copied.
+    area.style.cssText = "position: fixed; top: 0; left: -9999px; width: 1px; height: 1px; opacity: 0; white-space: pre;";
+    area.value = text;
+    document.body.append(area);
+    const active = document.activeElement;
+    area.select();
+    let copied = false;
+    try {
+      copied = document.execCommand("copy");
+    } catch {
+      copied = false;
+    }
+    area.remove();
+    active?.focus?.({ preventScroll: true });
+    return copied;
+  }
+
+  async function copySpec() {
+    const text = board?.spec?.text || "";
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(text);
+      copied = true;
+    } catch {
+      // Clipboard access can be blocked inside an embedded panel.
+      copied = copyBySelection(text);
+    }
+    if (copied) showLocal("仕様をコピーしました。");
+    else showLocal(board?.spec?.path ? `コピーできませんでした。仕様のファイル（${board.spec.path}）を開いてください。` : "コピーできませんでした。", "error");
+  }
+
+  async function approveSpec() {
+    if (approvingSpec || !board?.spec) return;
+    approvingSpec = true;
+    confirmingSpec = false;
+    renderMain();
+    const result = await post("/api/approve-spec", { rev: board.spec.rev }, 30000);
+    approvingSpec = false;
+    if (result.ok === false) showLocal(result.message || "確定できませんでした。", "error");
+    else localMessage = null;
+    render();
+  }
+
+  function specControls(spec, open, unsent) {
+    const waiting = board.counts.waiting;
+    const copy = h("button", { class: "sb-choice", type: "button", text: "コピーする", dataset: { key: "spec:copy" }, onclick: copySpec });
+    if (spec.status === "confirmed") {
+      return h(
+        "div",
+        { class: "sb-spec-bar" },
+        h("span", { class: "sb-state", dataset: { tone: "ok" }, text: "確定" }),
+        h("span", { class: "sb-tag", text: `${spec.approvedBy === "user" ? "このボードで確定しました" : "チャットでの確定を反映しました"}${open ? `。未確認の ${open} 件は「10. 未確定事項と仮定」に載せたうえでの確定です` : ""}` }),
+        copy,
+      );
+    }
+    if (confirmingSpec) {
+      return h(
+        "div",
+        { class: "sb-spec-confirm" },
+        h("p", {
+          class: "sb-item-text",
+          text: [
+            open ? `未確認が ${open} 件残っています。そのすべてが、仕様の「未確定事項と仮定」に載っていますか？` : null,
+            waiting ? `答えたのに、まだ反映されていないものが ${waiting} 件あります。仕様に反映されていますか？` : null,
+          ].filter(Boolean).join(" "),
+        }),
+        h(
+          "div",
+          { class: "sb-item-row" },
+          h("button", { class: "sb-primary", type: "button", text: "確かめたので確定する", dataset: { key: "spec:yes" }, onclick: approveSpec }),
+          h("button", {
+            class: "sb-choice",
+            type: "button",
+            text: "やめる",
+            dataset: { key: "spec:no" },
+            onclick: () => {
+              confirmingSpec = false;
+              renderMain();
+            },
+          }),
+        ),
+      );
+    }
+    return h(
+      "div",
+      { class: "sb-spec-bar" },
+      h("span", { class: "sb-state", dataset: { tone: "pencil" }, text: "下書き" }),
+      unsent ? h("span", { class: "sb-tag", dataset: { tone: "action" }, text: "送っていない回答やコメントがあります。先に送るか、消してください。" }) : null,
+      copy,
+      h("button", {
+        class: "sb-primary",
+        type: "button",
+        text: approvingSpec ? "確定を伝えています…" : "この仕様で確定する",
+        disabled: approvingSpec || unsent > 0,
+        dataset: { key: "spec:approve" },
+        onclick: () => {
+          if (open > 0 || waiting > 0) {
+            confirmingSpec = true;
+            renderMain();
+          } else {
+            approveSpec();
+          }
+        },
+      }),
+    );
+  }
+
+  // Whether the text on screen is the text of the file: the file is what gets handed over.
+  function specSourceNote(spec) {
+    if (spec.inSync) return "このファイルの内容を表示しています";
+    if (spec.source !== "file") return "エージェントが送った本文です。ファイルとは照合していません";
+    return "ファイルへの反映を確かめているところです";
+  }
+
+  function specView() {
+    const head = h("div", { class: "sb-view-head" }, h("h2", { text: "引き渡し仕様" }), h("p", { text: "実装するエージェントに渡す、文字だけの仕様です。" }));
+    const spec = board.spec;
+    if (!spec) {
+      return [head, h("div", { class: "sb-empty" }, h("strong", { text: "仕様はまだありません。" }), "モデルが固まったら、チャットで「仕様にまとめて」と頼むと、ここに下書きが出ます。")];
+    }
+    const open = totalOpen();
+    return [
+      head,
+      spec.path ? h("p", { class: "sb-spec-path" }, "保存先 ", h("code", { text: spec.path }), `（${specSourceNote(spec)}）`) : null,
+      specControls(spec, open, pendingCount()),
+      spec.status === "draft" && open > 0 && !confirmingSpec
+        ? h("p", { class: "sb-spec-note", text: `未確認が ${open} 件残っています。確定する前に「まとめ」で確かめるか、仕様の「未確定事項と仮定」に載っていることを確かめてください。` })
+        : null,
+      h("div", { class: "sb-spec-text" }, specLines(spec.text)),
+    ];
+  }
+
+  // ---------- Render ----------
+
+  function stageTab() {
+    return STAGE_TAB[board.stage.current] || board.stage.current;
+  }
+
+  function renderHeader() {
+    el.title.textContent = board.title || "sudoボード";
+    document.title = `sudoボード: ${board.title || boardId}`;
+    const note = board.stage.note;
+    el.stageNote.hidden = !note;
+    el.stageNote.replaceChildren(...(note ? [h("span", { class: "sb-here", "aria-hidden": "true" }), `いま: ${note}`] : []));
+    const open = totalOpen();
+    const confirmed = board.counts.decisions.confirmed;
+    el.meter.hidden = !board.diagrams.length;
+    el.meter.replaceChildren(h("span", { class: "sb-count", dataset: { tone: open ? "pencil" : undefined }, text: `未確認 ${open}` }), h("span", { class: "sb-count", text: `確認済み ${confirmed}` }));
+  }
+
+  function tabButton(tab, here) {
+    const selected = tab === activeTab;
+    const isHere = tab === here && board.diagrams.length > 0;
+    const kind = KINDS[tab];
+    const open = kind ? openCountOfKind(tab) : 0;
+    const name = kind ? `${tab} ${kind.name}` : TAB_LABEL[tab];
+    const label = [name, open ? `未確認 ${open} 件` : null, isHere ? "エージェントが作業中" : null].filter(Boolean).join("、");
+    return h(
+      "button",
+      {
+        class: kind ? "sb-tab sb-kind" : "sb-tab",
+        type: "button",
+        role: "tab",
+        id: `tab-${tab}`,
+        title: kind ? kind.name : undefined,
+        "aria-label": label,
+        "aria-selected": String(selected),
+        "aria-controls": "main",
+        tabindex: selected ? "0" : "-1",
+        dataset: { tab },
+        onclick: () => selectTab(tab),
+      },
+      kind
+        ? [h("span", { class: "sb-letter" }, tab, open ? h("span", { class: "sb-open-count", "aria-hidden": "true", text: `未${open}` }) : null), h("span", { class: "sb-word", text: kind.word })]
+        : h("span", { class: "sb-word", text: TAB_LABEL[tab] }),
+      isHere ? h("span", { class: "sb-here", "aria-hidden": "true" }) : null,
+    );
+  }
+
+  function renderTabs() {
+    const here = stageTab();
+    const hadFocus = el.tabs.contains(document.activeElement);
+    // The four figures are the working surface; glossary, summary and spec are records of it.
+    el.tabs.replaceChildren(
+      ...TABS.filter((tab) => tab in KINDS).map((tab) => tabButton(tab, here)),
+      h("span", { class: "sb-tab-gap", "aria-hidden": "true" }),
+      ...TABS.filter((tab) => !(tab in KINDS)).map((tab) => tabButton(tab, here)),
+    );
+    if (hadFocus) document.getElementById(`tab-${activeTab}`)?.focus();
+    el.main.setAttribute("aria-labelledby", `tab-${activeTab}`);
+  }
+
+  function renderMain() {
+    const active = document.activeElement;
+    const key = el.main.contains(active) ? active.dataset?.key : null;
+    const selection = key && "selectionStart" in active ? [active.selectionStart, active.selectionEnd] : null;
+    const scroll = el.main.scrollTop;
+
+    const view = activeTab in KINDS ? kindView(activeTab) : activeTab === "terms" ? termsView() : activeTab === "spec" ? specView() : summaryView();
+    el.main.replaceChildren(...[view].flat(Infinity).filter(Boolean));
+
+    el.main.scrollTop = scroll;
+    if (key) {
+      const next = [...el.main.querySelectorAll("[data-key]")].find((node) => node.dataset.key === key);
+      if (next) {
+        next.focus({ preventScroll: true });
+        if (selection) {
+          try {
+            next.setSelectionRange(selection[0], selection[1]);
+          } catch {
+            // Not a text field.
+          }
+        }
+      }
+    }
+    fresh.clear();
+    sizeDiagrams();
+  }
+
+  function pendingCount() {
+    if (!board) return 0;
+    return unsentCount() + (el.comment.value.trim() ? 1 : 0);
+  }
+
+  function renderSend() {
+    el.comment.placeholder = activeTab === "spec" ? "仕様への指摘や補足（R3 のような行をクリックすると、その ID が入ります）" : "指摘や補足（図の要素をクリックすると、その名前が入ります）";
+    const count = pendingCount();
+    el.send.disabled = sending || count === 0;
+    el.send.textContent = count ? `回答を送る（${count}）` : "回答を送る";
+    const shown = localMessage || serverStatus;
+    el.status.textContent = shown.message || (count ? "送るまでエージェントには届きません。" : "");
+    el.status.dataset.state = shown.state || "idle";
+  }
+
+  function showLocal(message, state = "idle") {
+    localMessage = message ? { message, state } : null;
+    renderSend();
+  }
+
+  function render() {
+    if (!board) return;
+    renderHeader();
+    renderTabs();
+    renderMain();
+    renderSend();
+  }
+
+  function selectTab(tab, scrollToDiagram) {
+    activeTab = tab;
+    confirmingSpec = false;
+    renderTabs();
+    renderMain();
+    renderSend();
+    el.main.scrollTop = 0;
+    if (scrollToDiagram) {
+      const block = [...el.main.querySelectorAll("[data-block]")].find((node) => node.dataset.block === scrollToDiagram);
+      block?.scrollIntoView({ block: "start" });
+    }
+  }
+
+  function applyBoard(next) {
+    const first = !board;
+    for (const diagram of next.diagrams) {
+      const seen = seenRevs.get(diagram.id);
+      if (!first && seen !== diagram.rev) fresh.add(diagram.id);
+      seenRevs.set(diagram.id, diagram.rev);
+    }
+    if (board && next.spec?.rev !== board.spec?.rev) confirmingSpec = false;
+    board = next;
+
+    // Draw what the server has no result for yet, whichever tab it is on, so that a
+    // syntax error in it reaches the agent without anyone opening that tab.
+    for (const diagram of board.diagrams) {
+      if (!diagram.render || diagram.render.rev !== diagram.rev) queueRender(diagram);
+    }
+
+    // Follow the agent to the stage it is working on, unless the person is typing.
+    const stage = stageTab();
+    const active = document.activeElement;
+    const typing = Boolean(active?.matches?.("input, textarea")) && (el.main.contains(active) || active.value.trim() !== "");
+    if (first || (stage !== lastStage && !typing)) activeTab = first && !board.diagrams.length ? "S" : stage;
+    lastStage = stage;
+    render();
+  }
+
+  // ---------- Events ----------
+
+  el.tabs.addEventListener("keydown", (event) => {
+    const index = TABS.indexOf(activeTab);
+    const target = { ArrowRight: (index + 1) % TABS.length, ArrowLeft: (index + TABS.length - 1) % TABS.length, Home: 0, End: TABS.length - 1 }[event.key];
+    if (target === undefined) return;
+    const next = TABS[target];
+    event.preventDefault();
+    selectTab(next);
+    document.getElementById(`tab-${next}`)?.focus();
+  });
+
+  function nodeLabel(node) {
+    const labelNode = node.querySelector(".label-group, .cluster-label, .nodeLabel, .label, text") || node;
+    return (labelNode.textContent || "").replace(/\s+/g, " ").replace(/«[^»]*»/g, "").trim().slice(0, 40);
+  }
+
+  function startComment(label) {
+    const lead = `「${label}」について: `;
+    el.comment.value = el.comment.value.trim() ? `${el.comment.value.trimEnd()}\n${lead}` : lead;
+    el.comment.focus();
+    el.comment.setSelectionRange(el.comment.value.length, el.comment.value.length);
+    renderSend();
+  }
+
+  // Clicking a numbered item of the spec (R3, UC2, ...) starts a comment about it.
+  el.main.addEventListener("click", (event) => {
+    const line = event.target.closest?.(".sb-spec-line[data-spec-id]");
+    if (!line || getSelection().toString()) return;
+    startComment(line.dataset.specId);
+  });
+
+  // Clicking an element of a diagram starts a comment about it.
+  el.main.addEventListener("click", (event) => {
+    if (!event.target.closest?.(".sb-diagram-svg")) return;
+    const node = event.target.closest("g.node, g.cluster");
+    const label = node ? nodeLabel(node) : "";
+    if (label) startComment(label);
+  });
+
+  // The same with the keyboard: Enter or Space on a spec item or on an element of a diagram.
+  // A drawing is one stop for Tab; the arrow keys move between its elements.
+  el.main.addEventListener("keydown", (event) => {
+    if (["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp"].includes(event.key) && event.target.matches?.("g.node, g.cluster")) {
+      const nodes = [...event.target.ownerSVGElement.querySelectorAll('g.node[tabindex], g.cluster[tabindex]')];
+      const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : -1;
+      const next = nodes[(nodes.indexOf(event.target) + step + nodes.length) % nodes.length];
+      for (const node of nodes) node.setAttribute("tabindex", node === next ? "0" : "-1");
+      next.focus();
+      event.preventDefault();
+      return;
+    }
+    if (event.key !== "Enter" && event.key !== " ") return;
+    const line = event.target.closest?.(".sb-spec-line[data-spec-id]");
+    const node = event.target.matches?.("g.node, g.cluster") ? event.target : null;
+    const label = line ? line.dataset.specId : node ? nodeLabel(node) : "";
+    if (!label) return;
+    event.preventDefault();
+    startComment(label);
+  });
+
+  el.comment.addEventListener("input", () => {
+    localMessage = null;
+    renderSend();
+    // A comment not yet sent holds back the confirmation of the spec.
+    if (activeTab === "spec") renderMain();
+  });
+
+  el.comment.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !el.send.disabled) el.send.click();
+  });
+
+  el.send.addEventListener("click", async () => {
+    if (sending) return;
+    sending = true;
+    showLocal("送信中…");
+    // Make sure text typed a moment ago is saved before it is sent.
+    for (const [key, timer] of timers) {
+      clearTimeout(timer);
+      timers.delete(key);
+    }
+    for (const input of el.main.querySelectorAll("input[data-key]")) {
+      if (drafts.has(input.dataset.key)) input.dispatchEvent(new Event("change"));
+    }
+    // Wait until every answer has reached the server, so that none is left out of this send.
+    await Promise.allSettled([...saves]);
+    const context = activeTab in KINDS ? `${activeTab} ${KINDS[activeTab].name}` : TAB_LABEL[activeTab];
+    const comment = el.comment.value.trim();
+    const result = await post("/api/submit", { comment, context }, 30000);
+    sending = false;
+    if (result.ok) {
+      // Keep whatever was typed while the send was under way.
+      if (el.comment.value.trim() === comment) el.comment.value = "";
+      localMessage = null;
+      if (activeTab === "spec") renderMain();
+    } else {
+      localMessage = { message: result.message || "送信できませんでした。", state: "error" };
+    }
+    renderSend();
+  });
+
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+    theme = currentTheme();
+    svgCache.clear();
+    render();
+  });
+
+  window.addEventListener("resize", sizeDiagrams);
+
+  // ---------- Start ----------
+
+  function connect() {
+    const source = new EventSource(`/events?${query}`);
+    let failures = 0;
+    source.addEventListener("board", (event) => {
+      failures = 0;
+      if (localMessage?.state === "error" && localMessage.message.includes("接続")) localMessage = null;
+      applyBoard(JSON.parse(event.data));
+    });
+    source.addEventListener("status", (event) => {
+      serverStatus = JSON.parse(event.data);
+      renderSend();
+    });
+    source.onerror = () => {
+      failures += 1;
+      if (failures >= 3) showLocal("ボードとの接続が切れました。パネルを開き直してください。", "error");
+    };
+  }
+
+  connect();
+})();

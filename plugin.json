@@ -1,0 +1,11 @@
+{
+  "name": "sudo-modeling",
+  "description": "実装の前に、要望と仕様を sudoモデリング（S システム関連図 / U ユースケース図 / O オブジェクト図 / D ドメインモデル図）で整理するスキルと、図・仮定・質問で壁打ちする canvas「sudoボード」。まとまったら、実装するエージェントに渡す文字だけの仕様を .github/specs/<JIRA ID>/spec.md に出力する。",
+  "version": "0.2.0",
+  "author": { "name": "umauma00", "url": "https://github.com/umauma00" },
+  "homepage": "https://github.com/umauma00/sudo-modeling",
+  "repository": "https://github.com/umauma00/sudo-modeling",
+  "keywords": ["sudo-modeling", "domain-modeling", "requirements", "spec", "mermaid", "copilot-canvas"],
+  "skills": "skills/",
+  "extensions": "extensions/"
+}

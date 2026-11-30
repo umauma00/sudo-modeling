@@ -1,0 +1,739 @@
+// Browserless checks of the sudo-board extension: canvas definition, agent actions,
+// the panel's HTTP API, the prompts that reach the agent, and the handling of the spec file.
+// Run with: npm test
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { request } from "node:http";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+
+let dataDir;
+let projectDir;
+let session;
+let canvas;
+
+const action = (name) => canvas.actions.find((a) => a.name === name).handler;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// One board per test, so that no test depends on what another left behind.
+async function openBoard(boardId, title = boardId) {
+    const instanceId = `inst-${boardId}`;
+    const opened = await canvas.open({ instanceId, input: { boardId, title } });
+    const url = new URL(opened.url);
+    const query = url.searchParams.toString();
+    return {
+        opened,
+        origin: url.origin,
+        query,
+        update: (input) => action("update_board")({ instanceId, input }),
+        get: () => action("get_board")({ instanceId, input: {} }),
+        clear: () => action("clear_board")({ instanceId, input: {} }),
+        post: (path, body, headers = {}) =>
+            fetch(`${url.origin}${path}?${query}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: typeof body === "string" ? body : JSON.stringify(body) }),
+    };
+}
+
+async function writeProjectFile(path, text) {
+    const file = join(projectDir, ...path.split("/"));
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, text, "utf8");
+}
+
+async function boardsDir() {
+    const [project] = (await readdir(dataDir)).filter((name) => /-[0-9a-f]{8}$/.test(name));
+    return join(dataDir, project, "boards");
+}
+
+before(async () => {
+    dataDir = await mkdtemp(join(tmpdir(), "sudo-board-data-"));
+    projectDir = await mkdtemp(join(tmpdir(), "sudo-board-project-"));
+    process.env.SUDO_BOARD_DATA_DIR = dataDir;
+    process.env.SUDO_BOARD_PROJECT_ROOT = projectDir;
+    await import("../extension.mjs");
+    session = globalThis.__sudoBoardTestSession;
+    canvas = session.canvases[0];
+});
+
+after(async () => {
+    await canvas.onClose();
+    await rm(dataDir, { recursive: true, force: true });
+    await rm(projectDir, { recursive: true, force: true });
+    // The extension keeps its HTTP server open for the session's lifetime.
+    setTimeout(() => process.exit(process.exitCode ?? 0), 50);
+});
+
+// ---------- Canvas and HTTP surface ----------
+
+test("declares the canvas and its three actions", () => {
+    assert.equal(canvas.id, "sudo-board");
+    assert.deepEqual(canvas.actions.map((a) => a.name), ["get_board", "update_board", "clear_board"]);
+    for (const a of canvas.actions) {
+        assert.equal(a.inputSchema.type, "object");
+        assert.ok(a.description.length > 10);
+    }
+});
+
+test("open returns a loopback URL with a sanitized, lower-case board id and a token", async () => {
+    const board = await openBoard("Equipment Lending!", "備品貸出管理");
+    assert.match(board.origin, /^http:\/\/127\.0\.0\.1:\d+$/);
+    assert.match(board.query, /^board=equipment-lending&t=[0-9a-f]{48}$/);
+    assert.equal(board.opened.title, "sudoボード: 備品貸出管理");
+    assert.equal(board.opened.status, "空");
+    // The same board whatever the capitals, on every file system.
+    await board.update({ diagrams: [{ id: "S", kind: "S", mermaid: "flowchart TB\n  a --> b" }] });
+    const again = await openBoard("equipment-lending");
+    assert.equal((await again.get()).diagrams.length, 1);
+    assert.match(again.opened.status, /^図 1 枚 \/ 未確認 0 件$/);
+});
+
+test("refuses requests without the token, from another origin, or for another host", async () => {
+    const board = await openBoard("guard");
+    assert.equal((await fetch(`${board.origin}/?board=guard`)).status, 403);
+    assert.equal((await fetch(`${board.origin}/api/board?board=guard&t=${"0".repeat(48)}`)).status, 403);
+    assert.equal((await board.post("/api/submit", {}, { origin: "http://example.com" })).status, 403);
+    const foreignHost = await new Promise((resolve, reject) => {
+        const url = new URL(`${board.origin}/api/board?${board.query}`);
+        request({ host: url.hostname, port: url.port, path: url.pathname + url.search, headers: { host: "board.example:8080" } }, (res) => resolve(res.statusCode))
+            .on("error", reject)
+            .end();
+    });
+    assert.equal(foreignHost, 403, "a request that names another host is refused, even with the token");
+    const page = await fetch(`${board.origin}/?${board.query}`);
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get("content-security-policy"), /script-src 'self'/);
+});
+
+test("a body that is too large or not a JSON object gets a plain refusal", async () => {
+    const board = await openBoard("limits");
+    const tooLarge = await board.post("/api/submit", JSON.stringify({ comment: "あ".repeat(500000) }));
+    assert.equal(tooLarge.status, 413);
+    assert.equal((await tooLarge.json()).ok, false);
+    assert.equal((await board.post("/api/submit", "{ not json")).status, 400);
+    assert.equal((await board.post("/api/answer", "null")).status, 400);
+    assert.equal((await board.post("/api/answer", "[1]")).status, 400);
+});
+
+// ---------- Agent updates ----------
+
+test("update_board adds items by id and counts what no person has confirmed yet", async () => {
+    const board = await openBoard("counts");
+    const result = await board.update({
+        stage: { current: "S", note: "範囲の叩き台" },
+        diagrams: [{ id: "S", kind: "S", title: "範囲", mermaid: "flowchart TB\n  a --> b" }],
+        assumptions: [
+            { id: "A1", ref: "S", text: "社員は画面から申請する" },
+            { id: "A2", ref: "S", text: "上長の承認はない" },
+        ],
+        questions: [{ id: "Q1", ref: "S", text: "どこから申請しますか？", options: ["画面", "チャット", "両方"], recommended: 0 }],
+        decisions: [
+            { id: "K1", text: "備品は 1 台ずつ管理する", confidence: "confirmed", by: "総務 田中さん" },
+            { id: "K2", text: "期限の前日に通知する", confidence: "hypothesis" },
+            { id: "K3", text: "延滞の扱いは総務に確認が要る", confidence: "unverified" },
+        ],
+        glossary: [{ term: "備品", en: "Equipment", definition: "貸し出す対象の物品" }],
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.render, null, "no panel is open, so render results are unknown");
+    assert.deepEqual(result.counts.assumptions, { hypothesis: 2, confirmed: 0, rejected: 0 });
+    assert.deepEqual(result.counts.questions, { open: 1, answered: 0, closed: 0 });
+    assert.deepEqual(result.counts.decisions, { total: 3, confirmed: 1, hypothesis: 1, unverified: 1 });
+    assert.equal(result.counts.open, 5, "hypotheses, unanswered questions, and decisions that are not confirmed");
+    assert.equal(result.counts.waiting, 0);
+    assert.deepEqual(result.warnings, []);
+
+    // "違う" and an answer are no longer open, but the agent still has to work them in.
+    await board.post("/api/assumption", { id: "A2", status: "rejected" });
+    await board.post("/api/answer", { questionId: "Q1", choice: 0 });
+    const counts = (await board.get()).counts;
+    assert.deepEqual([counts.open, counts.waiting], [3, 2]);
+    assert.match((await openBoard("counts")).opened.status, /未確認 3 件$/);
+});
+
+test("update_board warns about input it ignored", async () => {
+    const board = await openBoard("ignored");
+    await board.update({ diagrams: [{ id: "S", kind: "S", mermaid: "flowchart TB\n  a --> b" }] });
+    const result = await board.update({
+        stage: { current: "later" },
+        diagrams: [{ id: "X", kind: "Z", mermaid: "flowchart LR\n  a --> b" }, { id: "Y", kind: "O" }],
+        assumptions: [{ id: "A9", text: "図のない仮定", ref: "missing" }, { id: "A8", text: "状態の間違い", status: "maybe" }],
+    });
+    assert.equal(result.warnings.length, 5, JSON.stringify(result.warnings));
+    const state = await board.get();
+    assert.deepEqual(state.diagrams.map((d) => d.id), ["S"]);
+    assert.equal(state.stage.current, "S");
+});
+
+test("a drawing made again under the same id is never mistaken for the one it replaced", async () => {
+    const board = await openBoard("revs");
+    await board.update({ diagrams: [{ id: "S", kind: "S", mermaid: "flowchart TB\n  old1 --> old2" }] });
+    const first = (await board.get()).diagrams[0].rev;
+    await board.clear();
+    await board.update({ diagrams: [{ id: "S", kind: "S", mermaid: "flowchart TB\n  new1 --> new2" }] });
+    const second = (await board.get()).diagrams[0].rev;
+    assert.ok(second > first, `${second} > ${first}`);
+    await board.update({ remove: { diagrams: ["S"] } });
+    await board.update({ diagrams: [{ id: "S", kind: "S", mermaid: "flowchart TB\n  third --> one" }] });
+    assert.ok((await board.get()).diagrams[0].rev > second);
+    // Sending the same drawing twice in one call is one change.
+    const twice = await board.update({ diagrams: [{ id: "T", kind: "U", mermaid: "flowchart LR\n  a --- b" }, { id: "T", kind: "U", mermaid: "flowchart LR\n  a --- c" }] });
+    assert.equal(twice.ok, true);
+    assert.equal((await board.get()).diagrams.filter((d) => d.id === "T").length, 1);
+});
+
+test("a diagram can be marked as the current state (as-is)", async () => {
+    const board = await openBoard("asis");
+    await board.update({ diagrams: [{ id: "S", kind: "S", mermaid: "flowchart TB\n  a --> b" }, { id: "S-asis", kind: "S", title: "現状: 貸出の管理", asIs: true, mermaid: "flowchart TB\n  ga --> xls" }] });
+    let state = await board.get();
+    assert.equal(state.diagrams.find((d) => d.id === "S-asis").asIs, true);
+    assert.equal(state.diagrams.find((d) => d.id === "S").asIs, false);
+    // Updating other fields keeps the flag.
+    await board.update({ diagrams: [{ id: "S-asis", kind: "S", caption: "総務だけが使っている", mermaid: "flowchart TB\n  ga --> xls" }] });
+    state = await board.get();
+    assert.equal(state.diagrams.find((d) => d.id === "S-asis").asIs, true);
+});
+
+// ---------- What a person says, and what of it reaches the agent ----------
+
+async function modelingBoard(name) {
+    const board = await openBoard(name, "備品貸出管理");
+    await board.update({
+        diagrams: [{ id: "S", kind: "S", title: "範囲", mermaid: "flowchart TB\n  a --> b" }],
+        assumptions: [
+            { id: "A1", ref: "S", text: "社員は画面から申請する" },
+            { id: "A2", ref: "S", text: "上長の承認はない" },
+            { id: "A3", ref: "S", text: "貸出期間は最長 30 日" },
+        ],
+        questions: [
+            { id: "Q1", ref: "S", text: "どこから申請しますか？", options: ["画面", "チャット", "両方"], recommended: 0 },
+            { id: "Q2", ref: "S", text: "通知はどこに出しますか？", options: ["メール", "チャット"] },
+        ],
+    });
+    return board;
+}
+
+test("a person's answers are saved at once but stay unsent until submitted", async () => {
+    const board = await modelingBoard("answers");
+    const sentBefore = session.sent.length;
+    assert.equal((await board.post("/api/answer", { questionId: "Q1", choice: 2, other: "まず画面" })).status, 200);
+    assert.equal((await board.post("/api/assumption", { id: "A2", status: "rejected", comment: "20万円以上は上長承認" })).status, 200);
+    assert.equal((await board.post("/api/answer", { questionId: "nope", choice: 0 })).status, 404);
+    const state = await board.get();
+    assert.deepEqual(state.pendingUserInput.answers.map((a) => a.answer), ["両方（補足: まず画面）"]);
+    assert.deepEqual(state.pendingUserInput.assumptions.map((a) => [a.id, a.status]), [["A2", "rejected"]]);
+    assert.equal(session.sent.length, sentBefore);
+
+    // Changing one's mind and changing it back leaves nothing to send.
+    await board.post("/api/assumption", { id: "A1", status: "confirmed" });
+    await board.post("/api/assumption", { id: "A1", status: "hypothesis" });
+    assert.deepEqual((await board.get()).pendingUserInput.assumptions.map((a) => a.id), ["A2"]);
+});
+
+test("submit sends one prompt with answers, verdicts and the comment", async () => {
+    const board = await modelingBoard("submit");
+    await board.post("/api/answer", { questionId: "Q1", choice: 2, other: "まず画面" });
+    await board.post("/api/assumption", { id: "A2", status: "rejected", comment: "20万円以上は上長承認" });
+    const res = await board.post("/api/submit", { comment: "連携は日次で十分", context: "S システム関連図" });
+    assert.deepEqual(await res.json(), { ok: true, sent: 3 });
+    const { prompt, displayPrompt, mode } = session.sent.at(-1);
+    assert.equal(mode, "enqueue");
+    assert.match(displayPrompt, /3 件/);
+    assert.ok(prompt.includes("（boardId: submit）で、ユーザーが回答しました。"));
+    assert.ok(prompt.includes("- [Q1] どこから申請しますか？（対象の図: S） → 「両方（補足: まず画面）」"));
+    assert.ok(prompt.includes("- [A2] 上長の承認はない（対象の図: S） → 違う: 「20万円以上は上長承認」"));
+    assert.ok(prompt.includes("## 補足・指摘（表示中: S システム関連図）\n連携は日次で十分"));
+    // The agent is not told to call every answer "confirmed", nor to guess who answered.
+    assert.ok(prompt.includes("言い切った回答は confirmed、「たぶん」「とりあえず」のような留保つきは hypothesis、「分からない」は unverified。"));
+    assert.ok(prompt.includes("分からなければ「ボードの回答」と書く。"));
+    assert.deepEqual((await board.get()).pendingUserInput, { answers: [], assumptions: [] });
+
+    const sentBefore = session.sent.length;
+    assert.equal((await board.post("/api/submit", { comment: "" })).status, 409, "nothing to send");
+    assert.equal(session.sent.length, sentBefore);
+});
+
+test("a reason stays with 違う; taking back a verdict or an answer the agent already has is sent too", async () => {
+    const board = await modelingBoard("withdraw");
+    await board.post("/api/assumption", { id: "A2", status: "rejected", comment: "20万円以上は上長承認" });
+    await board.post("/api/answer", { questionId: "Q1", choice: 1 });
+    await board.post("/api/submit", {});
+
+    // The person now agrees after all: the old reason does not ride along.
+    await board.post("/api/assumption", { id: "A2", status: "confirmed" });
+    assert.deepEqual((await board.get()).pendingUserInput.assumptions, [{ id: "A2", text: "上長の承認はない", ref: "S", status: "confirmed", comment: "" }]);
+    await board.post("/api/submit", {});
+    assert.ok(session.sent.at(-1).prompt.includes("- [A2] 上長の承認はない（対象の図: S） → 合っている\n"));
+
+    // Taking back what was sent has to reach the agent, or it keeps believing the old answer.
+    await board.post("/api/assumption", { id: "A2", status: "hypothesis" });
+    await board.post("/api/answer", { questionId: "Q1", choice: null, other: "" });
+    assert.deepEqual((await board.post("/api/submit", {}).then((res) => res.json())), { ok: true, sent: 2 });
+    const { prompt } = session.sent.at(-1);
+    assert.ok(prompt.includes("- [A2] 上長の承認はない（対象の図: S） → 判定を取り消した（まだ分からない）"));
+    assert.ok(prompt.includes("- [Q1] どこから申請しますか？（対象の図: S） → 回答を取り消した"));
+});
+
+test("an answer given while a send is under way is not counted as sent", async () => {
+    const board = await modelingBoard("race");
+    await board.post("/api/answer", { questionId: "Q1", choice: 0 });
+    session.delayMs = 200;
+    try {
+        const submitting = board.post("/api/submit", {});
+        await sleep(50);
+        await board.post("/api/answer", { questionId: "Q2", choice: 1 });
+        await board.post("/api/answer", { questionId: "Q1", choice: 2 });
+        assert.equal((await board.post("/api/submit", {})).status, 409, "a second send waits for the first");
+        assert.deepEqual(await (await submitting).json(), { ok: true, sent: 1 });
+    } finally {
+        session.delayMs = 0;
+    }
+    const { prompt } = session.sent.at(-1);
+    assert.ok(prompt.includes("- [Q1] どこから申請しますか？（対象の図: S） → 「画面」"));
+    assert.ok(!prompt.includes("[Q2]"));
+    const pending = (await board.get()).pendingUserInput.answers;
+    assert.deepEqual(pending.map((a) => [a.id, a.answer]), [["Q1", "両方"], ["Q2", "チャット"]], "both the new answer and the changed one are still to be sent");
+});
+
+test("falls back to a plain prompt when the SDK rejects send options, but never sends twice after a timeout", async () => {
+    const board = await modelingBoard("fallback");
+    session.rejectOptions = true;
+    await board.post("/api/assumption", { id: "A1", status: "confirmed" });
+    assert.equal((await board.post("/api/submit", {})).status, 200);
+    assert.deepEqual(Object.keys(session.sent.at(-1)), ["prompt"]);
+    session.rejectOptions = false;
+
+    await board.post("/api/assumption", { id: "A3", status: "confirmed" });
+    const callsBefore = session.calls;
+    session.failWith = "request timed out";
+    const failed = await board.post("/api/submit", {});
+    session.failWith = null;
+    assert.equal(failed.status, 409);
+    assert.equal(session.calls, callsBefore + 1, "the first attempt may have arrived, so there is no second one");
+    assert.deepEqual((await board.get()).pendingUserInput.assumptions.map((a) => a.id), ["A3"], "what could not be sent is still unsent");
+});
+
+test("rewording an assumption or a question drops what the person said about the old wording", async () => {
+    const board = await modelingBoard("reword");
+    await board.post("/api/assumption", { id: "A1", status: "confirmed" });
+    await board.post("/api/answer", { questionId: "Q1", choice: 0 });
+    await board.post("/api/answer", { questionId: "Q2", choice: 1 });
+    await board.post("/api/submit", {});
+
+    const result = await board.update({
+        assumptions: [{ id: "A1", text: "社員はチャットから申請する" }],
+        questions: [{ id: "Q1", text: "総務担当者はどこから承認しますか？" }, { id: "Q2", options: ["メール", "社内チャット"] }],
+    });
+    assert.equal(result.warnings.length, 3, JSON.stringify(result.warnings));
+    assert.match(result.warnings[0], /^仮定 "A1" の文面が変わったので、付いていた判定（合っている）を外し、仮説に戻しました。/);
+    assert.match(result.warnings[1], /^質問 "Q1" の文面か選択肢が変わったので、付いていた回答を外しました。/);
+    const state = await board.get();
+    const a1 = state.assumptions.find((a) => a.id === "A1");
+    assert.deepEqual([a1.text, a1.status, a1.statusBy], ["社員はチャットから申請する", "hypothesis", "agent"]);
+    assert.deepEqual(state.questions.map((q) => q.answer), [null, null]);
+    assert.deepEqual(state.pendingUserInput, { answers: [], assumptions: [] });
+
+    // Sending the same wording again changes nothing.
+    await board.post("/api/assumption", { id: "A1", status: "rejected", comment: "画面から" });
+    const same = await board.update({ assumptions: [{ id: "A1", text: "社員はチャットから申請する", note: "違う場合は範囲が変わる" }] });
+    assert.deepEqual(same.warnings, []);
+    assert.equal((await board.get()).assumptions.find((a) => a.id === "A1").status, "rejected");
+});
+
+test("a verdict the agent sets is marked as the agent's; one it names counts as received", async () => {
+    const board = await modelingBoard("agent-verdict");
+    // Told in chat: the agent sets it, and the board shows where it came from.
+    await board.update({ assumptions: [{ id: "A2", status: "confirmed" }] });
+    let state = await board.get();
+    assert.equal(state.assumptions.find((a) => a.id === "A2").statusBy, "agent");
+    assert.deepEqual(state.pendingUserInput.assumptions, []);
+
+    // Clicked on the board but passed on through chat: naming the same verdict, or closing
+    // the question, says the agent has it, so it no longer waits to be sent.
+    await board.post("/api/assumption", { id: "A3", status: "rejected", comment: "60 日" });
+    await board.post("/api/answer", { questionId: "Q1", choice: 1 });
+    assert.equal((await board.get()).pendingUserInput.assumptions.length + (await board.get()).pendingUserInput.answers.length, 2);
+    // Closing a question whose answer the agent never saw shows the answer first.
+    let result = await board.update({ assumptions: [{ id: "A3", status: "rejected" }], questions: [{ id: "Q1", closed: true }] });
+    assert.equal(result.warnings.length, 1, JSON.stringify(result.warnings));
+    assert.match(result.warnings[0], /^質問 "Q1" には、ユーザーがボードで答えた、まだ送られていない回答（「チャット」）があります。質問は閉じていません。/);
+    state = await board.get();
+    assert.equal(state.questions.find((q) => q.id === "Q1").closed, false);
+    assert.deepEqual(state.pendingUserInput.answers.map((a) => a.id), ["Q1"]);
+    result = await board.update({ questions: [{ id: "Q1", closed: true }] });
+    assert.deepEqual(result.warnings, []);
+    state = await board.get();
+    assert.deepEqual(state.pendingUserInput, { answers: [], assumptions: [] });
+    const a3 = state.assumptions.find((a) => a.id === "A3");
+    assert.deepEqual([a3.status, a3.statusBy, a3.comment], ["rejected", "user", "60 日"]);
+
+    // A different verdict cannot overwrite one the person has not sent yet.
+    await board.post("/api/assumption", { id: "A1", status: "rejected", comment: "チャットからも申請する" });
+    result = await board.update({ assumptions: [{ id: "A1", status: "confirmed" }] });
+    assert.match(result.warnings[0], /^仮定 "A1" には、ユーザーがボードで付けた、まだ送られていない判定（違う: 「チャットからも申請する」）があります。status は変えていません。/);
+    const a1 = (await board.get()).assumptions.find((a) => a.id === "A1");
+    assert.deepEqual([a1.status, a1.statusBy, a1.unsent], ["rejected", "user", true]);
+});
+
+test("a person is told on the board when rewording dropped what they said", async () => {
+    const board = await modelingBoard("notice");
+    await board.post("/api/assumption", { id: "A1", status: "confirmed" });
+    await board.post("/api/answer", { questionId: "Q1", choice: 0 });
+    await board.post("/api/submit", {});
+    await board.update({ assumptions: [{ id: "A1", text: "社員はチャットから申請する" }], questions: [{ id: "Q1", options: ["画面", "メール"] }] });
+    let state = await board.get();
+    assert.equal(state.assumptions.find((a) => a.id === "A1").notice, "文面が変わったので、前の判定（合っている）を外しました。");
+    assert.equal(state.questions.find((q) => q.id === "Q1").notice, "質問が変わったので、前の回答を外しました。");
+    await board.post("/api/answer", { questionId: "Q1", choice: 1 });
+    state = await board.get();
+    assert.equal(state.questions.find((q) => q.id === "Q1").notice, "");
+});
+
+test("the panel reports how well a drawing fits, and a too-wide one draws a warning", async () => {
+    const board = await openBoard("fit");
+    // Render results are only waited for while a panel is connected.
+    const watcher = new AbortController();
+    const events = await fetch(`${board.origin}/events?${board.query}`, { signal: watcher.signal });
+    assert.equal(events.status, 200);
+    const send = async (mermaid, report) => {
+        const pending = board.update({ diagrams: [{ id: "W", kind: "S", mermaid }] });
+        let rev;
+        for (let i = 0; i < 20 && rev === undefined; i += 1) {
+            rev = (await board.get()).diagrams.find((d) => d.id === "W" && d.mermaid === mermaid)?.rev;
+            if (rev === undefined) await sleep(5);
+        }
+        await board.post("/api/render-result", { id: "W", rev, ...report });
+        return { rev, result: await pending };
+    };
+    try {
+        const wide = await send("flowchart LR\n  a --> b --> c --> d --> e", { ok: true, fit: 0.4512 });
+        assert.deepEqual(wide.result.render, [{ id: "W", ok: true, error: null, fit: 0.45 }]);
+        assert.equal(wide.result.warnings.length, 1);
+        assert.match(wide.result.warnings[0], /^図 "W" は横に広く、いまのパネルの幅では 45% に縮めないと全体が入りません。/);
+
+        const narrow = await send("flowchart TB\n  a --> b --> c --> d --> e", { ok: true, fit: 0.93 });
+        assert.deepEqual(narrow.result.render, [{ id: "W", ok: true, error: null, fit: 0.93 }]);
+        assert.deepEqual(narrow.result.warnings, []);
+
+        // Drawn on a tab that is not showing: fine, but not measured.
+        const unseen = await send("flowchart TB\n  a --> b --> c", { ok: true });
+        assert.deepEqual(unseen.result.render, [{ id: "W", ok: true, error: null, fit: null }]);
+
+        // A value that is not a ratio is dropped, not trusted.
+        for (const fit of [0, -0.2, 1.4, "0.5", null]) {
+            await board.post("/api/render-result", { id: "W", rev: unseen.rev, ok: true, fit });
+            assert.equal((await board.get()).diagrams.find((d) => d.id === "W").render.fit, null, `fit ${fit}`);
+        }
+        // A drawing that failed has no fit, whatever the panel says.
+        const failed = await send("flowchart TB\n  a[未閉じ --> b", { ok: false, error: "Parse error", fit: 0.3 });
+        assert.deepEqual(failed.result.render, [{ id: "W", ok: false, error: "Parse error", fit: null }]);
+        assert.deepEqual(failed.result.warnings, []);
+    } finally {
+        watcher.abort();
+    }
+});
+
+// ---------- Handoff spec ----------
+
+const SPEC = ["# 備品貸出管理: 引き渡し仕様", "", "- 状態: 下書き", "- 版: 1（2026-11-30）", "- 承認: （未承認）", "- JIRA: ABC-123", "", "## 5. ルールと制約", "", "- R1 [confirmed K1] 備品は 1 台ずつ管理する。", "- 状態: 貸出可 / 貸出中"].join("\n");
+const SPEC_PATH = ".github/specs/ABC-123/spec.md";
+const stampedLines = (text) => text.split("\n").filter((line) => /^- (状態|承認): /.test(line)).slice(0, 2);
+
+test("the board reads the spec from its file, and shows that file", async () => {
+    const board = await openBoard("spec-file", "備品貸出管理");
+    // A file as an editor on Windows might save it: BOM, CRLF, trailing newline.
+    await writeProjectFile(SPEC_PATH, `﻿${SPEC.replace(/\n/g, "\r\n")}\r\n`);
+    let result = await board.update({ stage: { current: "handoff", note: "仕様の下書き" }, spec: { path: SPEC_PATH } });
+    assert.deepEqual(result.warnings, []);
+    assert.deepEqual(result.spec, { status: "draft", rev: 1, path: SPEC_PATH, source: "file", inSync: true });
+    let state = await board.get();
+    assert.equal(state.spec.text, SPEC, "the text is the file's, with line endings normalized");
+    assert.equal(state.stage.current, "handoff");
+    assert.equal(state.counts.spec, "draft");
+
+    // The path must stay inside the repository and name a Markdown file.
+    for (const bad of ["../outside/spec.md", "/etc/spec.md", ".github/specs/ABC-123/spec.txt", ".github/specs/A B/spec.md", ".github/specs/x\ny/spec.md", ".github/./spec.md"]) {
+        result = await board.update({ spec: { path: bad } });
+        assert.equal(result.warnings.length, 1, `rejects ${JSON.stringify(bad)}: ${result.warnings}`);
+        assert.equal(result.spec.path, SPEC_PATH);
+    }
+    // A file that is not there is reported, and the board keeps showing the one it has.
+    result = await board.update({ spec: { path: ".github/specs/NOPE-1/spec.md" } });
+    assert.equal(result.warnings.length, 1);
+    assert.match(result.warnings[0], /^仕様のファイルを読めませんでした（.*NOPE-1.*見つかりません）。/);
+    assert.deepEqual([result.spec.path, result.spec.rev], [SPEC_PATH, 1]);
+
+    // The agent edits the file and says so: the board reads it again, as a new draft.
+    await writeProjectFile(SPEC_PATH, SPEC.replace("1 台ずつ管理する", "1 台ずつ、管理番号で管理する"));
+    result = await board.update({ spec: { path: SPEC_PATH } });
+    assert.deepEqual([result.spec.status, result.spec.rev, result.spec.inSync], ["draft", 2, true]);
+    assert.ok((await board.get()).spec.text.includes("管理番号で管理する"));
+    // Reading an unchanged file changes nothing.
+    result = await board.update({ spec: { path: SPEC_PATH } });
+    assert.deepEqual([result.spec.rev, result.warnings.length], [2, 0]);
+
+    // A NO-JIRA spec lives under its own name.
+    await writeProjectFile(".github/specs/NO-JIRA/equipment-lending.spec.md", SPEC.replace("- JIRA: ABC-123", "- JIRA: NO-JIRA"));
+    result = await board.update({ spec: { path: ".github/specs/NO-JIRA/equipment-lending.spec.md" } });
+    assert.deepEqual([result.spec.path, result.spec.inSync], [".github/specs/NO-JIRA/equipment-lending.spec.md", true]);
+
+    // Without the two header lines the board cannot say "確定" in the text, and says so.
+    await writeProjectFile(".github/specs/ABC-9/spec.md", "# 仕様\n\n## 5. ルールと制約\n- R1 [confirmed K1] 1 台ずつ管理する。");
+    result = await board.update({ spec: { path: ".github/specs/ABC-9/spec.md" } });
+    assert.equal(result.warnings.length, 1);
+    assert.match(result.warnings[0], /「- 状態: 下書き」と「- 承認: （未承認）」の行がありません/);
+
+    result = await board.update({ spec: { text: "あ".repeat(80001) } });
+    assert.equal(result.warnings.length, 1);
+    assert.ok(!(await board.get()).spec.text.startsWith("ああ"), "an oversized spec is not stored");
+
+    // Clearing removes the spec.
+    await board.update({ spec: null });
+    state = await board.get();
+    assert.equal(state.spec, null);
+    assert.equal((await board.post("/api/approve-spec", { rev: 1 })).status, 404);
+});
+
+test("a spec path that links outside the repository is not read", async () => {
+    const board = await openBoard("spec-link");
+    const outside = await mkdtemp(join(tmpdir(), "sudo-board-outside-"));
+    await writeFile(join(outside, "secret.md"), "SECRET=abc123", "utf8");
+    await mkdir(join(projectDir, "docs"), { recursive: true });
+    await symlink(join(outside, "secret.md"), join(projectDir, "docs", "leak.md"));
+    const result = await board.update({ spec: { path: "docs/leak.md" } });
+    assert.match(result.warnings.join("\n"), /リポジトリの外を指すリンクです/);
+    assert.equal((await board.get()).spec, null);
+    await rm(outside, { recursive: true, force: true });
+});
+
+test("where the board cannot read the file, text can be sent, and the board says it is unchecked", async () => {
+    const board = await openBoard("spec-text");
+    const result = await board.update({ spec: { text: SPEC.replace(/\n/g, "\r\n"), path: ".github/specs/ABC-777/spec.md" } });
+    assert.deepEqual(result.warnings, []);
+    assert.deepEqual(result.spec, { status: "draft", rev: 1, path: ".github/specs/ABC-777/spec.md", source: "text", inSync: false });
+    assert.equal((await board.get()).spec.text, SPEC);
+});
+
+test("new wording is never confirmed in the same breath; a chat confirmation names the version read", async () => {
+    const board = await openBoard("spec-chat", "備品貸出管理");
+    const path = ".github/specs/ABC-200/spec.md";
+    await writeProjectFile(path, SPEC);
+    await board.update({ spec: { path } });
+
+    // Text and "confirmed" together: the text is taken, the confirmation is not.
+    let result = await board.update({ spec: { text: SPEC.replace("1 台ずつ", "1 台または 1 セットずつ"), status: "confirmed" } });
+    assert.deepEqual([result.spec.status, result.spec.rev], ["draft", 2]);
+    assert.ok(result.warnings.some((w) => w.startsWith("本文が変わったので、確定にはしていません。")), JSON.stringify(result.warnings));
+    await board.update({ spec: { path } });
+    assert.deepEqual([(await board.get()).spec.rev, (await board.get()).spec.text], [3, SPEC]);
+
+    // "confirmed" without the version, or with an old one, is refused.
+    for (const rev of [undefined, 2]) {
+        result = await board.update({ spec: { status: "confirmed", rev } });
+        assert.equal(result.spec.status, "draft");
+        assert.match(result.warnings.at(-1), /^確定にはしていません。人が読んだ版を spec\.rev で指定してください（いまの rev は 3）。/);
+    }
+    result = await board.update({ spec: { status: "final" } });
+    assert.match(result.warnings.at(-1), /^spec\.status は draft \/ confirmed のいずれかです。/);
+
+    // A file that has gone missing cannot be confirmed, in chat or on the board.
+    await rm(join(projectDir, ...path.split("/")));
+    result = await board.update({ spec: { status: "confirmed", rev: 3 } });
+    assert.equal(result.spec.status, "draft");
+    assert.ok(result.warnings.some((w) => w.startsWith("仕様のファイルを読めないので、確定にはしていません。")), JSON.stringify(result.warnings));
+    const gone = await board.post("/api/approve-spec", { rev: 3 });
+    assert.equal(gone.status, 409);
+    assert.match((await gone.json()).message, /^仕様のファイル（\.github\/specs\/ABC-200\/spec\.md）を読めませんでした（見つかりません）。/);
+    await writeProjectFile(path, SPEC);
+
+    // The person said "確定" in chat about version 3.
+    result = await board.update({ spec: { status: "confirmed", rev: 3 } });
+    assert.deepEqual([result.spec.status, result.spec.rev, result.spec.inSync], ["confirmed", 4, false]);
+    assert.equal(result.spec.headerLines[0], "- 状態: 確定");
+    assert.match(result.spec.headerLines[1], /^- 承認: チャットで確定（\d{4}-\d{2}-\d{2}）$/);
+    let state = await board.get();
+    assert.equal(state.spec.approvedBy, "chat");
+    assert.deepEqual(stampedLines(state.spec.text), result.spec.headerLines);
+    assert.ok(state.spec.text.endsWith("- 状態: 貸出可 / 貸出中"), "lines below the first section heading are never touched");
+
+    // The agent writes the same two lines into the file; the board reads it and they agree.
+    await writeProjectFile(path, state.spec.text);
+    result = await board.update({ spec: { path } });
+    assert.deepEqual(result.warnings, []);
+    assert.deepEqual([result.spec.status, result.spec.rev, result.spec.inSync], ["confirmed", 4, true]);
+
+    // If the file says anything else, the confirmation does not stand.
+    await writeProjectFile(path, state.spec.text.replace("1 台ずつ管理する", "種別ごとに管理する"));
+    result = await board.update({ spec: { path } });
+    assert.deepEqual([result.spec.status, result.spec.rev], ["draft", 5]);
+    assert.match(result.warnings[0], /^仕様のファイルの本文が、確定した本文と違っていました。下書きに戻しています（最初の違いは 10 行目。確定した本文:「- R1 \[confirmed K1\] 備品は 1 台ずつ管理する。」／いまの本文:「- R1 \[confirmed K1\] 備品は 種別ごとに管理する。」）。/);
+    assert.equal((await board.get()).spec.approvedBy, null);
+});
+
+test("a person confirms the spec on the board: what is confirmed is the file", async () => {
+    const board = await openBoard("spec-approve", "備品貸出管理");
+    const path = ".github/specs/ABC-300/spec.md";
+    await writeProjectFile(path, SPEC);
+    await board.update({
+        diagrams: [{ id: "S", kind: "S", mermaid: "flowchart TB\n  a --> b" }],
+        assumptions: [{ id: "A5", ref: "S", text: "貸出期間は最長 30 日" }],
+        decisions: [{ id: "K3", text: "延滞の扱いは総務に確認が要る", confidence: "unverified" }],
+        spec: { path },
+    });
+    const sentBefore = session.sent.length;
+    assert.equal((await board.post("/api/approve-spec", { rev: 0 })).status, 409, "an older version cannot be confirmed");
+
+    await board.post("/api/assumption", { id: "A5", status: "confirmed" });
+    const blocked = await board.post("/api/approve-spec", { rev: 1 });
+    assert.equal(blocked.status, 409, "unsent answers block confirmation");
+    assert.match((await blocked.json()).message, /未送信/);
+    await board.post("/api/submit", {});
+    await board.update({ assumptions: [{ id: "A6", ref: "S", text: "延滞中は申請できない" }, { id: "A7", ref: "S", text: "返却は総務だけが記録する" }] });
+    await board.post("/api/assumption", { id: "A7", status: "rejected", comment: "社員も記録できる" });
+    await board.post("/api/submit", {});
+
+    // The file moved on since the board read it: the person is shown the file, not asked to confirm a stale copy.
+    await writeProjectFile(path, SPEC.replace("1 台ずつ管理する", "1 台ずつ、管理番号で管理する"));
+    const moved = await board.post("/api/approve-spec", { rev: 1 });
+    assert.equal(moved.status, 409);
+    assert.match((await moved.json()).message, /^仕様のファイルが、表示していた本文から変わっていました。/);
+    let state = await board.get();
+    assert.deepEqual([state.spec.status, state.spec.rev, state.spec.inSync], ["draft", 2, true]);
+    assert.ok(state.spec.text.includes("管理番号で管理する"));
+
+    assert.equal((await board.post("/api/approve-spec", { rev: 2 })).status, 200);
+    state = await board.get();
+    assert.deepEqual([state.spec.status, state.spec.approvedBy, state.spec.rev, state.spec.inSync], ["confirmed", "user", 3, false]);
+    const [statusLine, approvalLine] = stampedLines(state.spec.text);
+    assert.equal(statusLine, "- 状態: 確定");
+    assert.match(approvalLine, /^- 承認: sudoボードで確定（\d{4}-\d{2}-\d{2}）$/);
+    assert.ok(state.spec.text.endsWith("- 状態: 貸出可 / 貸出中"), "lines below the first section heading are never touched");
+
+    const { prompt, displayPrompt } = session.sent.at(-1);
+    assert.equal(session.sent.length, sentBefore + 3);
+    assert.equal(displayPrompt, "sudoボードで仕様を確定");
+    assert.ok(prompt.includes("ユーザーが引き渡し仕様を確定しました。"));
+    // First the checks that can stop it, then the edits.
+    assert.ok(prompt.includes("\n1. get_board で、spec.status が confirmed のままであることを確かめる。"));
+    assert.equal(state.counts.open, 2, "one hypothesis and one decision nobody verified");
+    assert.equal(state.counts.waiting, 1, "one 違う the agent has not worked in");
+    assert.ok(prompt.includes("\n2. 未確認が 2 件残ったままの確定です。そのすべてが、仕様の「未確定事項と仮定」に載っていることを確かめる。"));
+    assert.ok(prompt.includes("\n3. ユーザーが答えたのに、まだモデルに反映していないもの（「違う」とされた仮定、閉じていない回答済みの質問）が 1 件あります。"));
+    assert.ok(prompt.includes(`\n4. 仕様のファイル（${path}）の冒頭にある次の行を、このとおりに書き換える。`));
+    assert.ok(prompt.includes(`   - 状態: 確定\n   ${approvalLine}\n`));
+    assert.ok(prompt.includes(`\n5. update_board で spec: { path: "${path}" } を送る（text は送らない）。`));
+    assert.ok(prompt.indexOf("decisions.md") > prompt.indexOf("\n5. "), "nothing is recorded as confirmed before the file was checked");
+
+    // Confirming twice is harmless and sends nothing more.
+    assert.deepEqual(await (await board.post("/api/approve-spec", { rev: 3 })).json(), { ok: true, already: true });
+    assert.equal(session.sent.length, sentBefore + 3);
+
+    // Checked too early, before the file has the two lines: a plain reminder, still confirmed.
+    let early = await board.update({ spec: { path } });
+    assert.deepEqual([early.spec.status, early.spec.inSync], ["confirmed", false]);
+    assert.match(early.warnings[0], /^仕様のファイルの冒頭の「状態」「承認」の行が、ボードとまだ違います（本文はボードと同じです）。/);
+    assert.ok(early.warnings[0].endsWith(`- 状態: 確定\n${approvalLine}`));
+
+    // The agent makes the same two-line edit in the file and has the board check it.
+    await writeProjectFile(path, state.spec.text);
+    let result = await board.update({ spec: { path } });
+    assert.deepEqual([result.spec.status, result.spec.inSync, result.warnings.length], ["confirmed", true, 0]);
+
+    // Sent back to draft (an open item turned out to be missing): the header lines follow,
+    // without a warning about a "changed" file.
+    result = await board.update({ spec: { status: "draft" } });
+    assert.deepEqual([result.spec.status, result.spec.inSync, result.warnings], ["draft", false, []]);
+    assert.deepEqual(result.spec.headerLines, ["- 状態: 下書き", "- 承認: （未承認）"]);
+    assert.equal((await board.get()).spec.text, SPEC.replace("1 台ずつ管理する", "1 台ずつ、管理番号で管理する"));
+});
+
+test("a confirmation that cannot be delivered is undone, without losing text that arrived meanwhile", async () => {
+    const board = await openBoard("spec-rollback");
+    await board.update({ spec: { text: SPEC, path: ".github/specs/ABC-400/spec.md" } });
+    const draft = (await board.get()).spec;
+
+    session.failWith = "offline";
+    const failed = await board.post("/api/approve-spec", { rev: draft.rev });
+    assert.equal(failed.status, 409);
+    assert.deepEqual((await board.get()).spec, draft, "text, status and version are restored");
+
+    // While the confirmation is on its way, the agent posts a newer text. It must survive.
+    session.delayMs = 120;
+    const approving = board.post("/api/approve-spec", { rev: draft.rev });
+    await sleep(40);
+    await board.update({ spec: { text: SPEC.replace("1 台ずつ", "1 セットずつ") } });
+    assert.equal((await approving).status, 409);
+    session.failWith = null;
+    session.delayMs = 0;
+    const state = await board.get();
+    assert.ok(state.spec.text.includes("1 セットずつ"), "the newer text is kept");
+    assert.equal(state.spec.status, "draft");
+
+    // A spec without the header lines is confirmed without changing its text.
+    await board.update({ spec: { text: "見出しのない仕様" } });
+    const plain = (await board.get()).spec;
+    assert.equal((await board.post("/api/approve-spec", { rev: plain.rev })).status, 200);
+    assert.deepEqual([(await board.get()).spec.text, (await board.get()).spec.rev], ["見出しのない仕様", plain.rev]);
+    assert.ok(session.sent.at(-1).prompt.includes("には「状態」と「承認」の行がないので、ファイルは書き換えない。"));
+});
+
+// ---------- Storage ----------
+
+test("boards are kept per repository, separate per id, and survive a restart", async () => {
+    const board = await openBoard("storage", "備品貸出管理");
+    await board.update({ diagrams: [{ id: "S", kind: "S", mermaid: "flowchart TB\n  a --> b" }], assumptions: [{ id: "A1", text: "社員は画面から申請する" }] });
+    await board.post("/api/assumption", { id: "A1", status: "confirmed" });
+    const other = await openBoard("other");
+    assert.equal((await other.get()).diagrams.length, 0);
+
+    // A board may be called "instances" without colliding with the map of open panels.
+    const reserved = await openBoard("instances");
+    await reserved.update({ diagrams: [{ id: "S", kind: "S", mermaid: "flowchart TB\n  x --> y" }] });
+    await canvas.onClose();
+
+    const dir = await boardsDir();
+    const saved = JSON.parse(await readFile(join(dir, "storage.json"), "utf8"));
+    assert.equal(saved.title, "備品貸出管理");
+    assert.equal(saved.diagrams.length, 1);
+    assert.equal(JSON.parse(await readFile(join(dir, "instances.json"), "utf8")).diagrams.length, 1);
+    const map = JSON.parse(await readFile(join(dirname(dir), "instances.json"), "utf8"));
+    assert.equal(map["inst-storage"], "storage");
+    assert.deepEqual(JSON.parse(await readFile(join(dirname(dir), "project.json"), "utf8")), { root: projectDir });
+
+    // A fresh process finds the board again, with what the person had not sent yet.
+    const script = `
+        await import(${JSON.stringify(fileURLToPath(new URL("../extension.mjs", import.meta.url)))});
+        const canvas = globalThis.__sudoBoardTestSession.canvases[0];
+        const board = await canvas.actions[0].handler({ instanceId: "inst-storage", input: {} });
+        console.log(JSON.stringify({ title: board.title, diagrams: board.diagrams.length, unsent: board.pendingUserInput.assumptions.map((a) => a.id) }));
+        process.exit(0);
+    `;
+    const { stdout } = await promisify(execFile)(process.execPath, ["--import", fileURLToPath(new URL("./register-stub.mjs", import.meta.url)), "--input-type=module", "-e", script], { env: process.env });
+    assert.deepEqual(JSON.parse(stdout), { title: "備品貸出管理", diagrams: 1, unsent: ["A1"] });
+});
+
+test("a board file that cannot be parsed is set aside, not overwritten", async () => {
+    const dir = await boardsDir();
+    await writeFile(join(dir, "broken.json"), "{ this is not json", "utf8");
+    const board = await openBoard("broken");
+    assert.equal((await board.get()).diagrams.length, 0);
+    await board.update({ diagrams: [{ id: "S", kind: "S", mermaid: "flowchart TB\n  a --> b" }] });
+    await canvas.onClose();
+    const files = await readdir(dir);
+    const aside = files.find((name) => name.startsWith("broken.json.corrupt-"));
+    assert.ok(aside, files.join(", "));
+    assert.equal(await readFile(join(dir, aside), "utf8"), "{ this is not json");
+    assert.equal(JSON.parse(await readFile(join(dir, "broken.json"), "utf8")).diagrams.length, 1);
+});
+
+test("clear_board empties the board but keeps its title", async () => {
+    const board = await modelingBoard("clear");
+    await board.update({ spec: { text: SPEC } });
+    assert.equal((await board.clear()).ok, true);
+    const state = await board.get();
+    assert.equal(state.title, "備品貸出管理");
+    assert.equal(state.diagrams.length + state.assumptions.length + state.questions.length, 0);
+    assert.equal(state.spec, null);
+});
