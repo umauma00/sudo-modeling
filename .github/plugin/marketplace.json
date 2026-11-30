@@ -1,0 +1,16 @@
+{
+  "name": "sudo-modeling",
+  "owner": { "name": "umauma00" },
+  "metadata": {
+    "description": "sudoモデリングのスキルと canvas（sudoボード）",
+    "version": "0.2.0"
+  },
+  "plugins": [
+    {
+      "name": "sudo-modeling",
+      "source": "./",
+      "description": "要望と仕様を sudoモデリングの図で整理し、壁打ちして、実装に渡す文字だけの仕様を出力するスキルと canvas。",
+      "version": "0.2.0"
+    }
+  ]
+}
