@@ -1,0 +1,14 @@
+{
+  "name": "sudo-board",
+  "version": "0.2.0",
+  "description": "sudoモデリングの壁打ち用ボード（GitHub Copilot canvas 拡張）",
+  "type": "module",
+  "main": "extension.mjs",
+  "private": true,
+  "engines": {
+    "node": ">=20.6"
+  },
+  "scripts": {
+    "test": "node --import ./test/register-stub.mjs --test test/board.test.mjs"
+  }
+}

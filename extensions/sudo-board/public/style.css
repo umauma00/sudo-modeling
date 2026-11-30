@@ -1,0 +1,519 @@
+/*
+  sudo-board panel styles.
+
+  The panel has one job: put a drawing in front of a person and collect what
+  they think of it. So the drawing gets the room, and everything around it is
+  plain text on the host's own colors. One visual rule carries the meaning:
+  what is still a hypothesis is drawn dashed, in pencil; what a person has
+  settled is drawn solid.
+
+  Every class is prefixed with "sb-". Mermaid's SVG sits in the same document
+  and uses short class names of its own (label, node, title, …), and a diagram
+  can define more with classDef. The prefix keeps this file from ever styling
+  the inside of a drawing by accident.
+*/
+
+:root {
+  color-scheme: light dark;
+  --paper: #ffffff;
+  --panel: #f6f8fa;
+  --line: #d1d9e0;
+  --line-strong: #818b98;
+  --ink: #1f2328;
+  --muted: #59636e;
+  --pencil: #9a6700;
+  --pencil-wash: #fff8c5;
+  --ok: #1a7f37;
+  --ok-wash: #dafbe1;
+  --no: #d1242f;
+  --no-wash: #ffebe9;
+  --action: #0969da;
+  --action-wash: #ddf4ff;
+  --on-action: #ffffff;
+  --font: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Yu Gothic UI", "Meiryo", "Noto Sans JP", sans-serif;
+  --mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", "Consolas", monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #0d1117;
+    --panel: #151b23;
+    --line: #3d444d;
+    --line-strong: #656c76;
+    --ink: #f0f6fc;
+    --muted: #9198a1;
+    --pencil: #d29922;
+    --pencil-wash: #3a2d12;
+    --ok: #3fb950;
+    --ok-wash: #12261e;
+    --no: #f85149;
+    --no-wash: #3c1618;
+    --action: #4493f8;
+    --action-wash: #121d2f;
+    --on-action: #0d1117;
+  }
+}
+
+* { box-sizing: border-box; }
+
+html, body { height: 100%; }
+
+body {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  color: var(--ink);
+  font: 14px/1.6 var(--font);
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3, p, ul, ol { margin: 0; padding: 0; }
+ul, ol { list-style: none; }
+button, input, textarea { font: inherit; color: inherit; }
+
+.sb-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+
+[hidden] { display: none !important; }
+
+/* ---------- Header ---------- */
+
+.sb-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px 8px;
+}
+
+.sb-top-main { min-width: 0; }
+
+.sb-top h1 {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.sb-now {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+/* The same small dot marks "the agent is here" in the header and on a tab. */
+.sb-here {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--action);
+}
+
+.sb-now .sb-here { margin-right: 6px; vertical-align: 1px; }
+
+.sb-meter {
+  display: flex;
+  flex-shrink: 0;
+  gap: 12px;
+  padding-top: 3px;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.sb-count[data-tone="pencil"] { color: var(--pencil); font-weight: 600; }
+
+/* ---------- Tabs ---------- */
+
+.sb-tabs {
+  display: flex;
+  align-items: stretch;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.sb-tab {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 10px 7px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--muted);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.sb-tab:hover { color: var(--ink); }
+.sb-tab[aria-selected="true"] { border-bottom-color: var(--ink); color: var(--ink); }
+
+.sb-tab.sb-kind { min-width: 54px; }
+.sb-tab .sb-letter { font-size: 15px; font-weight: 600; line-height: 1.3; }
+.sb-tab.sb-kind .sb-word { font-size: 11px; line-height: 1.3; }
+.sb-tab:not(.sb-kind) .sb-word { font-size: 13px; }
+.sb-tab[aria-selected="true"]:not(.sb-kind) .sb-word { font-weight: 600; }
+
+.sb-open-count {
+  margin-left: 4px;
+  color: var(--pencil);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.sb-tab .sb-here { position: absolute; top: 7px; right: 5px; }
+.sb-tab-gap { flex: 1; min-width: 12px; }
+
+/* ---------- Main ---------- */
+
+main {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px 16px;
+}
+
+main:focus { outline: none; }
+
+.sb-block + .sb-block, .sb-view-head + .sb-block, .sb-plain-list + .sb-block, .sb-empty + .sb-block { margin-top: 32px; }
+
+.sb-view-head { margin-bottom: 12px; }
+.sb-view-head h2 { font-size: 15px; font-weight: 600; }
+.sb-view-head p { color: var(--muted); font-size: 12px; }
+
+.sb-empty {
+  padding: 28px 16px;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.sb-empty strong { display: block; margin-bottom: 4px; color: var(--ink); font-size: 14px; font-weight: 600; }
+
+/* ---------- A figure: title, the drawing in its frame, then what is open about it ---------- */
+
+.sb-figure-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.sb-figure-head h2 { font-size: 15px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
+
+.sb-state { flex-shrink: 0; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.sb-state[data-tone="pencil"] { color: var(--pencil); }
+.sb-state[data-tone="ok"] { color: var(--ok); }
+
+.sb-caption { margin-top: 2px; color: var(--muted); font-size: 12px; }
+
+/* Dashed while anything about the drawing is unsettled, solid once it is settled. */
+.sb-frame {
+  margin-top: 10px;
+  border: 1px dashed var(--pencil);
+  border-radius: 6px;
+  background: var(--paper);
+}
+
+.sb-figure[data-settled="true"] .sb-frame { border: 1px solid var(--line-strong); }
+
+.sb-diagram-svg {
+  padding: 14px 12px;
+  overflow-x: auto;
+  text-align: center;
+}
+
+.sb-diagram-svg svg { max-width: 100%; height: auto; }
+.sb-diagram-svg[data-zoom="true"] { text-align: left; }
+
+/* The two Mermaid classes addressed on purpose: its nodes and clusters can be clicked. */
+.sb-diagram-svg .node, .sb-diagram-svg .cluster { cursor: pointer; }
+
+.sb-diagram-wait { padding: 24px 12px; color: var(--muted); font-size: 12px; text-align: center; }
+
+.sb-diagram-error {
+  padding: 8px 12px;
+  border-left: 3px solid var(--no);
+  background: var(--no-wash);
+  font-size: 12px;
+  text-align: left;
+}
+
+.sb-diagram-error strong { display: block; font-weight: 600; }
+.sb-diagram-error code { display: block; margin-top: 4px; font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.sb-figure-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  margin-top: 4px;
+  font-size: 12px;
+}
+
+.sb-source { flex: 1; min-width: 0; }
+.sb-source[open] { flex-basis: 100%; order: 2; }
+.sb-source summary { padding: 2px 0; color: var(--muted); cursor: pointer; }
+.sb-source summary:hover { color: var(--ink); }
+
+.sb-source pre {
+  margin: 4px 0 0;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: var(--panel);
+  overflow-x: auto;
+  font: 12px/1.5 var(--mono);
+  white-space: pre;
+}
+
+.sb-link {
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--action);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.sb-link:hover { text-decoration: underline; }
+.sb-scroll-hint { margin-left: auto; margin-right: 12px; padding: 2px 0; color: var(--muted); font-size: 12px; }
+
+.sb-group { margin-top: 18px; }
+.sb-group > h3 { margin-bottom: 8px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.sb-group > ul > li + li { margin-top: 10px; }
+
+/* ---------- Assumptions ---------- */
+
+/* Unjudged is the normal state, so it stays quiet: the unpressed buttons already say it. */
+.sb-assumption {
+  padding: 2px 0 2px 12px;
+  border-left: 2px solid var(--line);
+}
+
+.sb-assumption[data-status="confirmed"] { border-left: 2px solid var(--ok); }
+.sb-assumption[data-status="rejected"] { border-left: 2px solid var(--no); }
+.sb-assumption[data-status="rejected"] .sb-item-text { color: var(--muted); text-decoration: line-through; }
+
+.sb-item-text { overflow-wrap: anywhere; }
+.sb-item-note { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.sb-item-note[data-tone="action"] { color: var(--action); }
+
+.sb-item-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.sb-choice {
+  padding: 3px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--paper);
+  text-align: left;
+  cursor: pointer;
+}
+
+.sb-choice:hover { border-color: var(--ink); }
+.sb-choice[aria-pressed="true"] { border-color: var(--action); background: var(--action-wash); font-weight: 600; }
+.sb-choice[data-verdict="confirmed"][aria-pressed="true"] { border-color: var(--ok); background: var(--ok-wash); }
+.sb-choice[data-verdict="rejected"][aria-pressed="true"] { border-color: var(--no); background: var(--no-wash); }
+
+.sb-tag { color: var(--muted); font-size: 12px; }
+.sb-tag[data-tone="pencil"] { color: var(--pencil); }
+.sb-tag[data-tone="action"] { color: var(--action); }
+
+.sb-text-input {
+  width: 100%;
+  margin-top: 6px;
+  padding: 4px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--paper);
+}
+
+.sb-text-input::placeholder, textarea::placeholder { color: var(--muted); }
+
+/* ---------- Questions ---------- */
+
+.sb-question {
+  padding: 12px;
+  border-radius: 6px;
+  background: var(--panel);
+}
+
+.sb-question .sb-item-text { font-weight: 600; }
+.sb-question .sb-options { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.sb-question .sb-choice { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; width: 100%; padding: 6px 10px; }
+.sb-question .sb-choice .sb-tag { flex-shrink: 0; font-weight: 400; }
+
+.sb-closed { margin-top: 12px; font-size: 12px; }
+.sb-closed summary { color: var(--muted); cursor: pointer; }
+.sb-closed li { margin-top: 6px; color: var(--muted); }
+.sb-closed li strong { color: var(--ink); font-weight: 600; }
+
+/* ---------- Summary and glossary ---------- */
+
+.sb-plain-list > li {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.sb-plain-list .sb-item-text { flex: 1; min-width: 0; }
+.sb-plain-list .sb-who { display: block; color: var(--muted); font-size: 12px; }
+.sb-plain-list .sb-link { flex-shrink: 0; }
+
+.sb-label { flex-shrink: 0; width: 4.5em; color: var(--muted); font-size: 12px; font-weight: 600; }
+.sb-label[data-tone="pencil"] { color: var(--pencil); }
+.sb-label[data-tone="ok"] { color: var(--ok); }
+.sb-label[data-tone="action"] { color: var(--action); }
+
+.sb-terms { width: 100%; border-collapse: collapse; }
+.sb-terms th, .sb-terms td { padding: 8px 10px 8px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.sb-terms th { color: var(--muted); font-size: 12px; font-weight: 600; }
+.sb-terms td.sb-en { font: 12px/1.9 var(--mono); white-space: nowrap; }
+.sb-terms tr[data-status="candidate"] td.sb-term { color: var(--pencil); }
+
+/* ---------- Handoff spec ---------- */
+
+.sb-spec-path { margin-bottom: 10px; color: var(--muted); font-size: 12px; }
+.sb-spec-path code { color: var(--ink); font: 12px/1.6 var(--mono); overflow-wrap: anywhere; }
+
+.sb-spec-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.sb-spec-bar .sb-state { font-size: 14px; }
+.sb-spec-bar .sb-tag { flex: 1; min-width: 12em; }
+.sb-spec-bar .sb-choice, .sb-spec-bar .sb-primary { margin-left: auto; }
+.sb-spec-bar .sb-choice + .sb-primary { margin-left: 0; }
+
+.sb-spec-confirm {
+  margin-bottom: 12px;
+  padding: 2px 0 2px 12px;
+  border-left: 2px dashed var(--pencil);
+}
+
+.sb-spec-note {
+  margin-bottom: 12px;
+  color: var(--pencil);
+  font-size: 12px;
+}
+
+.sb-spec-text {
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.sb-spec-line {
+  min-height: 1.6em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.sb-spec-line[data-spec-id] { cursor: pointer; }
+.sb-spec-line[data-spec-id]:hover { background: var(--panel); }
+.sb-spec-heading { margin-top: 10px; font-weight: 600; }
+.sb-spec-heading[data-level="1"] { margin-top: 0; font-size: 16px; }
+.sb-spec-heading[data-level="2"] { padding-top: 10px; border-top: 1px solid var(--line); }
+.sb-spec-mark { color: var(--muted); font-weight: 400; }
+.sb-spec-gap { min-height: 0.8em; }
+.sb-spec-code { font: 12px/1.6 var(--mono); white-space: pre; overflow-x: auto; }
+
+/* ---------- Send bar ---------- */
+
+.sb-send {
+  padding: 10px 16px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--paper);
+}
+
+.sb-send textarea {
+  display: block;
+  width: 100%;
+  min-height: 40px;
+  max-height: 160px;
+  padding: 6px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--paper);
+  resize: vertical;
+}
+
+.sb-send-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.sb-status { flex: 1; min-width: 0; color: var(--muted); font-size: 12px; }
+.sb-status[data-state="error"] { color: var(--no); }
+
+.sb-primary {
+  flex-shrink: 0;
+  padding: 5px 14px;
+  border: 1px solid var(--action);
+  border-radius: 6px;
+  background: var(--action);
+  color: var(--on-action);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sb-primary:disabled { border-color: var(--line); background: var(--paper); color: var(--muted); cursor: default; }
+
+/* The one piece of motion: a drawing that just changed is marked briefly. */
+@media (prefers-reduced-motion: no-preference) {
+  .sb-figure[data-fresh="true"] .sb-frame { animation: sb-fresh 1.6s ease-out 1; }
+  @keyframes sb-fresh {
+    from { box-shadow: 0 0 0 3px var(--action-wash); }
+    to { box-shadow: 0 0 0 3px transparent; }
+  }
+}
+
+/* ---------- Wider panels: the drawing beside its assumptions and questions ---------- */
+
+@media (min-width: 900px) {
+  .sb-block.sb-with-items {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(280px, 2fr);
+    gap: 24px;
+    align-items: start;
+  }
+  .sb-block.sb-with-items .sb-items > .sb-group:first-child { margin-top: 0; }
+}
+
+@media (max-width: 400px) {
+  .sb-top { flex-direction: column; gap: 2px; }
+  .sb-tab { padding-left: 7px; padding-right: 7px; }
+  .sb-tab.sb-kind { min-width: 44px; }
+}

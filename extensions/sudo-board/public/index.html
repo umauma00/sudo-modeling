@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>sudoボード</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="sb-top">
+  <div class="sb-top-main">
+    <h1 id="title">sudoボード</h1>
+    <p class="sb-now" id="stage-note" hidden></p>
+  </div>
+  <p class="sb-meter" id="meter" aria-live="polite" hidden></p>
+</header>
+
+<nav class="sb-tabs" id="tabs" role="tablist" aria-label="ボードの表示切り替え"></nav>
+
+<main id="main" role="tabpanel" tabindex="-1"></main>
+
+<footer class="sb-send">
+  <label class="sb-visually-hidden" for="comment">指摘や補足</label>
+  <textarea id="comment" rows="2" maxlength="2000"></textarea>
+  <div class="sb-send-row">
+    <p class="sb-status" id="status" role="status"></p>
+    <button class="sb-primary" id="send" type="button" disabled>回答を送る</button>
+  </div>
+</footer>
+
+<script src="/vendor/mermaid.tiny.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>
