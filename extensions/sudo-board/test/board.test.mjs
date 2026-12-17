@@ -3,6 +3,7 @@
 // Run with: npm test
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
@@ -983,8 +984,9 @@ test("a personal or plugin copy finds the repository from root, else from the se
     try {
         const repoA = join(scratch, "repo-a");
         const repoB = join(scratch, "repo-b");
+        const repoC = join(scratch, "repo-c");
         const elsewhere = join(scratch, "elsewhere");
-        for (const dir of [join(repoA, ".git"), join(repoA, "src", "deep"), join(repoB, ".git"), elsewhere]) await mkdir(dir, { recursive: true });
+        for (const dir of [join(repoA, ".git"), join(repoA, "src", "deep"), join(repoB, ".git"), join(repoC, ".git"), elsewhere]) await mkdir(dir, { recursive: true });
         const script = `
             await import(${JSON.stringify(fileURLToPath(new URL("../extension.mjs", import.meta.url)))});
             const canvas = globalThis.__sudoBoardTestSession.canvases[0];
@@ -994,10 +996,12 @@ test("a personal or plugin copy finds the repository from root, else from the se
             out.none = await project("i1");
             await canvas.open({ instanceId: "i2", input: { boardId: "x" }, session: { workingDirectory: ${JSON.stringify(join(repoA, "src", "deep"))} } });
             out.session = await project("i2");
-            await canvas.open({ instanceId: "i3", input: { boardId: "x", root: ${JSON.stringify(repoB)} }, session: { workingDirectory: ${JSON.stringify(repoA)} } });
-            out.named = await project("i3");
-            await canvas.open({ instanceId: "i4", input: { boardId: "x", root: "relative/path" }, session: { workingDirectory: ${JSON.stringify(repoA)} } });
-            out.badRoot = await project("i4");
+            await canvas.open({ instanceId: "i3", input: { boardId: "x", root: "relative/path" }, session: { workingDirectory: ${JSON.stringify(repoC)} } });
+            out.badRoot = await project("i3");
+            await canvas.open({ instanceId: "i4", input: { boardId: "x", root: ${JSON.stringify(repoB)} }, session: { workingDirectory: ${JSON.stringify(repoA)} } });
+            out.named = await project("i4");
+            await canvas.open({ instanceId: "i5", input: { boardId: "x" }, session: { workingDirectory: ${JSON.stringify(repoA)} } });
+            out.reopen = await project("i5");
             console.log(JSON.stringify(out));
             process.exit(0);
         `;
@@ -1006,10 +1010,14 @@ test("a personal or plugin copy finds the repository from root, else from the se
         const { stdout } = await promisify(execFile)(process.execPath, ["--import", fileURLToPath(new URL("./register-stub.mjs", import.meta.url)), "--input-type=module", "-e", script], { env, cwd: elsewhere });
         const out = JSON.parse(stdout.trim().split("\n").at(-1));
         const real = async (dir) => (await import("node:fs/promises")).realpath(dir);
-        assert.deepEqual(out.none, { root: null, known: false });
+        // Only where no folder above the temporary directory is a repository.
+        let above = false;
+        for (let dir = elsewhere; dirname(dir) !== dir; dir = dirname(dir)) if (existsSync(join(dir, ".git"))) above = true;
+        if (!above) assert.deepEqual(out.none, { root: null, known: false });
         assert.deepEqual(out.session, { root: await real(repoA), known: true });
         assert.deepEqual(out.named, { root: await real(repoB), known: true }, "the root the agent names wins");
-        assert.deepEqual(out.badRoot, { root: await real(repoA), known: true }, "a root that cannot be used falls back to the session");
+        assert.deepEqual(out.badRoot, { root: await real(repoC), known: true }, "a root that cannot be used falls back to the session");
+        assert.deepEqual(out.reopen, { root: await real(repoB), known: true }, "a named root is not dropped by a later open without one");
     } finally {
         await rm(scratch, { recursive: true, force: true });
     }

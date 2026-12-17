@@ -61,6 +61,8 @@ let projectRoot = INSTALLED_ROOT || CWD_ROOT || process.cwd();
 // "known": the root is a repository we are sure of. When it is not, the board says so
 // instead of quietly sharing boards and specs between repositories.
 let rootKnown = Boolean(INSTALLED_ROOT || CWD_ROOT);
+// Set once the agent has named a root that the board could use.
+let rootNamed = false;
 
 // Boards are kept outside the repository, in one folder per repository, so that two
 // repositories that both model an "approval-flow" never open each other's board.
@@ -348,7 +350,9 @@ async function adoptRoot(value) {
 // The session's working directory, when the runtime reports it on open. Like root, it
 // is used only where the install location could not say, and only inside a repository.
 async function adoptSessionRoot(workingDirectory) {
-    if (INSTALLED_ROOT || typeof workingDirectory !== "string" || !isAbsolute(workingDirectory)) return;
+    // A root the agent named once stays until it names another: a later open without one
+    // (a reopen, another turn) does not move the board to the session's folder.
+    if (INSTALLED_ROOT || rootNamed || typeof workingDirectory !== "string" || !isAbsolute(workingDirectory)) return;
     const root = gitRootAround(workingDirectory);
     if (!root) return;
     const problem = await adoptRoot(root);
@@ -1263,7 +1267,7 @@ function buildPrompt(board, pending, comment, context) {
         "sudo-modeling スキルの手順で続けてください。",
         "1. 回答を決定として記録する（update_board の decisions）。確度は答え方で決める。言い切った回答は confirmed、「たぶん」「とりあえず」のような留保つきは hypothesis、「分からない」は unverified。by には、回答した人の名前が分かるときだけ名前を書き、分からなければ「ボードの回答」と書く。",
         "2. 影響する図・仮定・用語を更新し、回答済みの質問は closed: true にする。「違う」とされた仮定は、正しい内容が分かれば決定に残して remove する。分からなければ新しい質問にして、仮定は remove する。",
-        "3. 次の分かれ目（違っていたら作る範囲・データの形・業務のルールが変わるもの）だけを、図を指す選択式の質問にする（0〜3 問。なければ出さない）。細部は質問にせず、暫定値の一覧にする。前の暫定値の一覧で直されなかったものの扱いは、canvas.md の「ボードから回答が届いたとき」の 5 のとおり。",
+        "3. 次の分かれ目（違っていたら作る範囲・データの形・業務のルールが変わるもの）だけを、図を指す選択式の質問にする（0〜3 問。なければ出さない）。細部は質問にせず、暫定値の一覧にする。前の暫定値の一覧で直されなかったものは、canvas.md の「ボードから回答が届いたとき」の 5 のとおり、その仮定に status: \"confirmed\" を送る。",
         "4. docs/model 配下のファイルも同じ内容に更新する。",
         "チャットには、変わった点と次に見てほしい箇所だけを短く書いてください。",
     );
@@ -1714,6 +1718,7 @@ const sudoBoard = createCanvas({
         const named = typeof input.root === "string" && input.root.trim() !== "";
         const rootProblem = await adoptRoot(input.root);
         if (rootProblem) log(rootProblem, "warning");
+        else if (named) rootNamed = true;
         // The root the agent names comes first. Without one, the runtime may say which
         // folder the session works in; the repository around it beats a guess from where
         // this process happened to start.
