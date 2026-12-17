@@ -103,7 +103,7 @@ sudoボード「備品貸出管理」（boardId: equipment-lending）で、ユ�
 2. `diagrams` で、影響する図を直す。
 3. `questions` で、答えの出た質問を `closed: true` にする。
 4. 「違う」とされた仮定は、正しい内容が分かったなら `remove.assumptions` で消し、決定として残す。分からないなら、新しい質問にして、仮定は消す（残すと、その図はずっと「反映待ち」のまま）。
-5. `questions` と `assumptions` に、次に確かめる 2〜3 件を足す。
+5. `questions` に次の分かれ目の質問（0〜3 問）を、`assumptions` に次の仮定と暫定値（`text` を「暫定値: 」で始める）を足す。暫定値の一覧で人が直さなかったものは、`status: "confirmed"` を送る（`dialogue.md`）。
 6. `stage` を現在地に合わせる。
 
 回答が「判定を取り消した」「回答を取り消した」のときは、前に記録した決定を `hypothesis` に戻すか、取り消したことを決定ログに追記する。
