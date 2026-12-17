@@ -9,13 +9,15 @@
 | `repo/` | 対象のリポジトリの代わり。社内の会議室予約ツール（Node.js）。作例のために作ったもので、動かすことは想定していない（テストだけは `npm test` で通る） |
 | `repo/docs/model/room-checkin/` | スキルが出力したモデル（as-is、図、具体例、用語集、決定ログ） |
 | `repo/.github/specs/NO-JIRA/room-checkin.spec.md` | スキルが出力した、確定済みの引き渡し仕様 |
-| `run-log.md` | ループごとの記録と、通しで見つけたスキルの穴（F1〜F7。F7 は使っている人からの指摘） |
+| `repo/.github/specs/NO-JIRA/room-checkin.testcases.md` / `.csv` | 仕様から作った受入テストケース（Zephyr に取り込む CSV と、人が読む Markdown） |
+| `run-log.md` | ループごとの記録と、通しで見つけたスキルの穴（F1〜F8。F7 と F8 は使っている人からの指摘と要望） |
 
 ## 読む順番
 
 1. `run-log.md` の要望と、ループ 0（現状を読む）
 2. `repo/docs/model/room-checkin/model.md`（S → U → D）と `scenarios.md`（O）
 3. `repo/.github/specs/NO-JIRA/room-checkin.spec.md`
+4. `repo/.github/specs/NO-JIRA/room-checkin.testcases.md`
 
 ## 通し直すとき
 
