@@ -125,6 +125,16 @@ button, input, textarea { font: inherit; color: inherit; }
 
 .sb-now .sb-here { margin-right: 6px; vertical-align: 1px; }
 
+.sb-top-side {
+  display: flex;
+  flex-shrink: 0;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.sb-spec-button { font-size: 12px; white-space: nowrap; }
+
 .sb-meter {
   display: flex;
   flex-shrink: 0;
@@ -136,6 +146,47 @@ button, input, textarea { font: inherit; color: inherit; }
 }
 
 .sb-count[data-tone="pencil"] { color: var(--pencil); font-weight: 600; }
+
+/* ---------- The agent at work ---------- */
+
+.sb-busy { padding: 0 16px 6px; }
+
+.sb-busy-bar {
+  position: relative;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--action-wash);
+}
+
+.sb-busy-bar::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -40%;
+  width: 40%;
+  border-radius: 2px;
+  background: var(--action);
+  animation: sb-busy-slide 1.4s ease-in-out infinite;
+}
+
+@keyframes sb-busy-slide {
+  from { left: -40%; }
+  to { left: 100%; }
+}
+
+/* Without motion, a steady bar still says "working". */
+@media (prefers-reduced-motion: reduce) {
+  .sb-busy-bar::after { left: 0; width: 100%; opacity: 0.5; animation: none; }
+}
+
+.sb-busy-text {
+  margin-top: 4px;
+  color: var(--action);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
 
 /* ---------- Tabs ---------- */
 
@@ -413,6 +464,25 @@ main:focus { outline: none; }
 .sb-spec-bar .sb-tag { flex: 1; min-width: 12em; }
 .sb-spec-bar .sb-choice, .sb-spec-bar .sb-primary { margin-left: auto; }
 .sb-spec-bar .sb-choice + .sb-primary { margin-left: 0; }
+
+.sb-spec-request {
+  margin: 12px 0;
+  padding: 2px 0 2px 12px;
+  border-left: 2px solid var(--line);
+}
+
+.sb-spec-request .sb-item-row { align-items: center; }
+.sb-spec-request .sb-jira { flex: 1; min-width: 6em; max-width: 14em; margin-top: 0; font-family: var(--mono); }
+
+.sb-spec-unavailable {
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  border-left: 3px solid var(--no);
+  background: var(--no-wash);
+}
+
+.sb-spec-unavailable strong { color: var(--no); }
+.sb-spec-unavailable ul { margin: 4px 0 4px 1.2em; list-style: disc; }
 
 .sb-spec-confirm {
   margin-bottom: 12px;
