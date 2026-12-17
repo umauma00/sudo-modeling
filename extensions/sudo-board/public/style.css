@@ -5,7 +5,8 @@
   they think of it. So the drawing gets the room, and everything around it is
   plain text on the host's own colors. One visual rule carries the meaning:
   what is still a hypothesis is drawn dashed, in pencil; what a person has
-  settled is drawn solid.
+  settled is drawn solid. A reading of the existing code with nothing open on
+  it is a fact with sources, so it is drawn solid too, in the quieter line.
 
   Every class is prefixed with "sb-". Mermaid's SVG sits in the same document
   and uses short class names of its own (label, node, title, …), and a diagram
@@ -244,6 +245,11 @@ main {
 
 main:focus { outline: none; }
 
+/* Glossary, summary and spec are read line by line: keep them to about 48 characters a line
+   (at the 14px body size) on a wide panel, instead of stretching each row (and its link)
+   across the whole width. A fixed length, so that every block ends at the same edge. */
+main[data-view="text"] > * { max-width: 672px; }
+
 .sb-block + .sb-block, .sb-view-head + .sb-block, .sb-plain-list + .sb-block, .sb-empty + .sb-block { margin-top: 32px; }
 
 .sb-view-head { margin-bottom: 12px; }
@@ -285,6 +291,9 @@ main:focus { outline: none; }
 }
 
 .sb-figure[data-settled="true"] .sb-frame { border: 1px solid var(--line-strong); }
+/* Keep after the settled rule: both have the same specificity. */
+.sb-figure[data-reading="true"] .sb-frame { border: 1px solid var(--line); }
+.sb-state:not([data-tone]) { color: var(--muted); font-weight: 400; }
 
 .sb-diagram-svg {
   padding: 14px 12px;
@@ -445,6 +454,9 @@ main:focus { outline: none; }
 .sb-terms th, .sb-terms td { padding: 8px 10px 8px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
 .sb-terms th { color: var(--muted); font-size: 12px; font-weight: 600; }
 .sb-terms td.sb-en { font: 12px/1.9 var(--mono); white-space: nowrap; }
+/* Room for a short katakana term on one line, so that チェックイン does not break inside the word. */
+.sb-terms td.sb-term { min-width: 6.5em; }
+.sb-nowrap { white-space: nowrap; }
 .sb-terms tr[data-status="candidate"] td.sb-term { color: var(--pencil); }
 
 /* ---------- Handoff spec ---------- */
@@ -580,6 +592,11 @@ main:focus { outline: none; }
     align-items: start;
   }
   .sb-block.sb-with-items .sb-items > .sb-group:first-child { margin-top: 0; }
+}
+
+/* A long English name may break rather than push the glossary sideways on a narrow panel. */
+@media (max-width: 480px) {
+  .sb-terms td.sb-en { white-space: normal; overflow-wrap: anywhere; }
 }
 
 @media (max-width: 400px) {
