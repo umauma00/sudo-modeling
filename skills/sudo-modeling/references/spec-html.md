@@ -28,7 +28,7 @@ node <このスキルのフォルダ>/scripts/spec-html.mjs .github/specs/ABC-12
 
 - 出力先は spec.md の隣。`spec.md` なら `spec.html`、`NO-JIRA/<名前>.spec.md` なら `NO-JIRA/<名前>.spec.html` になる。`--out` で変えられるが、変えない。
 - 図は、開いたブラウザが Mermaid を jsDelivr から読み込んで描く（版を固定し、改ざんを確かめる `integrity` を付けてある）。読み込めないときは、図のもとの記述をそのまま表示し、ページの末尾にその旨が出る。
-- 社内のネットワークから jsDelivr に届かない場合は、`--inline-mermaid` を付ける。プラグインとして入れていれば、sudoボードに同梱の Mermaid（約 3 MB）を HTML に埋め込むので、ネットワークなしで図が出る。ファイルは大きくなる。スキルだけを入れていて同梱の Mermaid がない場合は、`--inline-mermaid=<mermaid.tiny.js の場所>` で場所を指定する。
+- 社内のネットワークから jsDelivr に届かない場合は、`--inline-mermaid` を付ける。sudoボードも一緒に入れていれば（プラグインでも、`skills/` と `extensions/` を並べてコピーした場合でも）、ボードに同梱の Mermaid（約 3 MB）を HTML に埋め込むので、ネットワークなしで図が出る。ファイルは大きくなる。スキルだけを入れていて同梱の Mermaid がない場合は、`--inline-mermaid=<mermaid.tiny.js の場所>` で場所を指定する。
 - 作ったら、`--check` を付けてもう一度動かす。「最新」と出れば、HTML は spec.md とモデルに追いついていて、手でも直されていない。「注意:」が出たら（「もとのモデル」がない、リポジトリの外を指している）、図が入っていないので、人に伝える。
 
 ```

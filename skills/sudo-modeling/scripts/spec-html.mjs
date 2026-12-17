@@ -15,8 +15,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const GENERATOR = "sudo-modeling spec-html 2";
-const MERMAID_CDN = "https://cdn.jsdelivr.net/npm/@mermaid-js/tiny@12.4.0/dist/mermaid.tiny.js";
-const MERMAID_SRI = "sha384-f/gxit8xff7HzczRbcTof6mBSo4lfqfGTKUIc+UKssAKVB8ZtP5p83Z/b+1HyyV0";
+const MERMAID_CDN = "https://cdn.jsdelivr.net/npm/@mermaid-js/tiny@12.4.1/dist/mermaid.tiny.js";
+const MERMAID_SRI = "sha384-x9RSAz8mJeMvH9PLlc62l/dxoYhNFVxs+Mpv1tFWF6M0TfP4Os3TMf6OsdbUXe0x";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const BUNDLED_MERMAID = path.resolve(HERE, "../../../extensions/sudo-board/public/vendor/mermaid.tiny.js");
 

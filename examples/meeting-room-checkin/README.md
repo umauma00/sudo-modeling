@@ -9,6 +9,7 @@
 | `repo/` | 対象のリポジトリの代わり。社内の会議室予約ツール（Node.js）。作例のために作ったもので、動かすことは想定していない（テストだけは `npm test` で通る） |
 | `repo/docs/model/room-checkin/` | スキルが出力したモデル（as-is、図、具体例、用語集、決定ログ） |
 | `repo/.github/specs/NO-JIRA/room-checkin.spec.md` | スキルが出力した、確定済みの引き渡し仕様 |
+| `repo/.github/specs/NO-JIRA/room-checkin.spec.html` | 仕様から同梱のスクリプトで作った、レビュー用の HTML |
 | `repo/.github/specs/NO-JIRA/room-checkin.testcases.md` | 仕様から作った受入テストケース（テストステップ・テストデータ・期待値） |
 | `run-log.md` | ループごとの記録と、通しで見つけたスキルの穴（F1〜F8。F7 と F8 は使っている人からの指摘と要望） |
 

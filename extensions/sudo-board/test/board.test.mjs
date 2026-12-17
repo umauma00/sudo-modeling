@@ -248,6 +248,10 @@ test("submit sends one prompt with answers, verdicts and the comment", async () 
     // The agent is not told to call every answer "confirmed", nor to guess who answered.
     assert.ok(prompt.includes("言い切った回答は confirmed、「たぶん」「とりあえず」のような留保つきは hypothesis、「分からない」は unverified。"));
     assert.ok(prompt.includes("分からなければ「ボードの回答」と書く。"));
+    // Nor to ask a fixed number of questions: only the forks, details as provisional values.
+    assert.ok(prompt.includes("（0〜3 問。なければ出さない）"));
+    assert.ok(prompt.includes("細部は質問にせず、暫定値の一覧にする。"));
+    assert.ok(!prompt.includes("2〜3 問"));
     assert.deepEqual((await board.get()).pendingUserInput, { answers: [], assumptions: [] });
 
     const sentBefore = session.sent.length;
@@ -971,6 +975,44 @@ test("boards are kept per repository, separate per id, and survive a restart", a
     `;
     const { stdout } = await promisify(execFile)(process.execPath, ["--import", fileURLToPath(new URL("./register-stub.mjs", import.meta.url)), "--input-type=module", "-e", script], { env: process.env });
     assert.deepEqual(JSON.parse(stdout), { title: "備品貸出管理", diagrams: 1, unsent: ["A1"] });
+});
+
+test("a personal or plugin copy finds the repository from root, else from the session's working directory", async () => {
+    // Outside <repo>/.github/extensions/, started in a folder that is not a repository.
+    const scratch = await mkdtemp(join(tmpdir(), "sudo-board-root-"));
+    try {
+        const repoA = join(scratch, "repo-a");
+        const repoB = join(scratch, "repo-b");
+        const elsewhere = join(scratch, "elsewhere");
+        for (const dir of [join(repoA, ".git"), join(repoA, "src", "deep"), join(repoB, ".git"), elsewhere]) await mkdir(dir, { recursive: true });
+        const script = `
+            await import(${JSON.stringify(fileURLToPath(new URL("../extension.mjs", import.meta.url)))});
+            const canvas = globalThis.__sudoBoardTestSession.canvases[0];
+            const project = async (instanceId) => (await canvas.actions[0].handler({ instanceId, input: {} })).project;
+            const out = {};
+            await canvas.open({ instanceId: "i1", input: { boardId: "x" } });
+            out.none = await project("i1");
+            await canvas.open({ instanceId: "i2", input: { boardId: "x" }, session: { workingDirectory: ${JSON.stringify(join(repoA, "src", "deep"))} } });
+            out.session = await project("i2");
+            await canvas.open({ instanceId: "i3", input: { boardId: "x", root: ${JSON.stringify(repoB)} }, session: { workingDirectory: ${JSON.stringify(repoA)} } });
+            out.named = await project("i3");
+            await canvas.open({ instanceId: "i4", input: { boardId: "x", root: "relative/path" }, session: { workingDirectory: ${JSON.stringify(repoA)} } });
+            out.badRoot = await project("i4");
+            console.log(JSON.stringify(out));
+            process.exit(0);
+        `;
+        const env = { ...process.env, SUDO_BOARD_DATA_DIR: join(scratch, "data") };
+        delete env.SUDO_BOARD_PROJECT_ROOT;
+        const { stdout } = await promisify(execFile)(process.execPath, ["--import", fileURLToPath(new URL("./register-stub.mjs", import.meta.url)), "--input-type=module", "-e", script], { env, cwd: elsewhere });
+        const out = JSON.parse(stdout.trim().split("\n").at(-1));
+        const real = async (dir) => (await import("node:fs/promises")).realpath(dir);
+        assert.deepEqual(out.none, { root: null, known: false });
+        assert.deepEqual(out.session, { root: await real(repoA), known: true });
+        assert.deepEqual(out.named, { root: await real(repoB), known: true }, "the root the agent names wins");
+        assert.deepEqual(out.badRoot, { root: await real(repoA), known: true }, "a root that cannot be used falls back to the session");
+    } finally {
+        await rm(scratch, { recursive: true, force: true });
+    }
 });
 
 test("a board file that cannot be parsed is set aside, not overwritten", async () => {
