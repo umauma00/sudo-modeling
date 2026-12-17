@@ -504,14 +504,19 @@
     const { assumptions, questions, decisions, open, waiting, settled } = diagramState(diagram);
     // A drawing read from the existing code is a reading, not a proposal.
     const lead = diagram.asIs ? "読み取り" : "叩き台";
+    // A reading of the code with nothing hung on it is a fact with sources, not a hypothesis:
+    // there is nothing for the person to settle, so it is not drawn in pencil.
+    const reading = diagram.asIs && !settled && open === 0 && waiting === 0;
     const state = settled
       ? { tone: "ok", text: "未確認なし" }
-      : { tone: "pencil", text: [lead, open ? `未確認 ${open}` : null, waiting ? `反映待ち ${waiting}` : null].filter(Boolean).join(" ") };
+      : reading
+        ? { tone: undefined, text: "コードからの読み取り" }
+        : { tone: "pencil", text: [lead, open ? `未確認 ${open}` : null, waiting ? `反映待ち ${waiting}` : null].filter(Boolean).join(" ") };
     const rawTitle = diagram.title || diagram.id;
     const title = diagram.asIs && !rawTitle.startsWith("現状") ? `現状: ${rawTitle}` : rawTitle;
     const figure = h(
       "section",
-      { class: "sb-figure", "aria-label": title, dataset: { settled: String(settled), fresh: fresh.has(diagram.id) ? "true" : undefined } },
+      { class: "sb-figure", "aria-label": title, dataset: { settled: String(settled), reading: reading ? "true" : undefined, fresh: fresh.has(diagram.id) ? "true" : undefined } },
       h("div", { class: "sb-figure-head" }, h("h2", { text: title }), h("span", { class: "sb-state", dataset: { tone: state.tone }, text: state.text })),
       diagram.caption ? h("p", { class: "sb-caption", text: diagram.caption }) : null,
       h("div", { class: "sb-frame" }, diagramBody(diagram)),
@@ -575,7 +580,7 @@
             h(
               "tr",
               { dataset: { status: entry.status } },
-              h("td", { class: "sb-term", text: entry.status === "candidate" ? `${entry.term}（候補）` : entry.term }),
+              h("td", { class: "sb-term" }, entry.term, entry.status === "candidate" ? h("span", { class: "sb-nowrap", text: "（候補）" }) : null),
               h("td", { class: "sb-en", text: entry.en || "" }),
               h("td", { text: entry.definition || "" }),
             ),
@@ -968,6 +973,8 @@
     const scroll = el.main.scrollTop;
 
     const view = activeTab in KINDS ? kindView(activeTab) : activeTab === "terms" ? termsView() : activeTab === "spec" ? specView() : summaryView();
+    // Figures take the whole width; the text views keep to a readable line length.
+    el.main.dataset.view = activeTab in KINDS ? "figures" : "text";
     el.main.replaceChildren(...[view].flat(Infinity).filter(Boolean));
 
     el.main.scrollTop = scroll;
