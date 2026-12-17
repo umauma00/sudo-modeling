@@ -140,14 +140,14 @@ O に戻り、O-1〜O-4 がすべて D とルールで説明できることを�
 
 ## ループ 6: 受入テストケース
 
-- 「仕様から受入テストケースを作って。Zephyr に登録したい」と頼まれた想定で、`references/testcases.md` に沿って作った。
+- 「仕様から受入テストケースを作って」と頼まれた想定で、`references/testcases.md` に沿って作った。
 - 範囲を絞った。今回作るか変えるユースケース（UC1〜UC3）の代表的な流れと、R2・R4・R7 の境界だけにし、7 件にした。AC6（間が空いた場合の引き継ぎ）、AC10（受付時間が重なったときの選ばせ方）、UC4（取消。変えていない）、未確認の Q5 は作らず、理由を「作らなかったもの」に書いた。
 - 一覧（ID と名前）と「作らなかったもの」を暫定値の一覧と同じ形で 1 回見せた。回答（架空）は直しなし（K19）。
-- 結果: [`room-checkin.testcases.md`](repo/.github/specs/NO-JIRA/room-checkin.testcases.md)、[`room-checkin.testcases.csv`](repo/.github/specs/NO-JIRA/room-checkin.testcases.csv)
+- 結果: [`room-checkin.testcases.md`](repo/.github/specs/NO-JIRA/room-checkin.testcases.md)
 
 スキルで詰まったこと:
 
-- **F8** 受入テストケースを作る工程がなかった（使っている人からの要望）。`references/testcases.md` を足した。Zephyr のクラウド版の CSV 取り込みには、公式の文書の上で Test Data の取り込み先がない。テストデータを捨てないよう、Step と Test Data を 1 つにまとめた列も CSV に持たせた。
+- **F8** 受入テストケースを作る工程がなかった（使っている人からの要望）。`references/testcases.md` を足した。出力は、テストステップ・テストデータ・期待値の 3 項目の表を持つ Markdown だけにした（テスト管理ツールの取り込み形式には合わせない、と本人が確認）。
 
 ## 質問の数（F7 の前と後）
 

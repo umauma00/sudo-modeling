@@ -3,7 +3,7 @@
 - 現在地: 引き渡し（仕様を確定済み）
 - 最終更新: 2026-12-17
 - 引き渡し仕様: `.github/specs/NO-JIRA/room-checkin.spec.md`（版 1、確定）
-- 受入テストケース: `.github/specs/NO-JIRA/room-checkin.testcases.md` と `.csv`（版 1 の仕様から 7 件）
+- 受入テストケース: `.github/specs/NO-JIRA/room-checkin.testcases.md`（版 1 の仕様から 7 件）
 
 ## まだ決まっていないこと
 
