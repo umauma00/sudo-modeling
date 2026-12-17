@@ -10,7 +10,7 @@ sudoモデリングの壁打ちに使う、GitHub Copilot の canvas 拡張で�
 |---|---|
 | `extension.mjs` | canvas の定義、エージェントから呼べるアクション、パネル用のローカルサーバー |
 | `public/` | パネルの画面（HTML / CSS / JS）。ビルド不要 |
-| `public/vendor/mermaid.tiny.js` | 図の描画に使う Mermaid 12.4.0（`@mermaid-js/tiny`、MIT）。ネットワークなしで動かすために同梱 |
+| `public/vendor/mermaid.tiny.js` | 図の描画に使う Mermaid 12.4.1（`@mermaid-js/tiny`、MIT）。ネットワークなしで動かすために同梱 |
 | `test/` | ブラウザなしのテスト。`npm test` で実行（Node 20.6 以上） |
 
 依存パッケージはありません。`@github/copilot-sdk` は Copilot の実行環境が解決します。
@@ -48,7 +48,7 @@ sudoモデリングの壁打ちに使う、GitHub Copilot の canvas 拡張で�
 - リポジトリには書き込みません。読むのは、エージェントが `spec.path` で指した仕様のファイル（`.md`）だけです。表示と、確定のときの照合に使います。
 - モデルの原本は、スキルが `docs/model/` に保存する Markdown です。ボードは自分のマシンの中だけにあり、チームで共有されるのは Git に入る `docs/model/` と `.github/specs/` です。
 - 同じボードを 2 つのセッションで同時に開いて更新すると、後から保存したほうが残ります。1 つの対象は 1 つのセッションで進めてください。
-- リポジトリのルートは、拡張の置き場所（`<リポジトリ>/.github/extensions/sudo-board/`）から決めます。そこにない場合は、セッションを始めたフォルダか、それを含む Git リポジトリのルートを使います。環境変数 `SUDO_BOARD_PROJECT_ROOT` で指定することもできます。
+- リポジトリのルートは、拡張の置き場所（`<リポジトリ>/.github/extensions/sudo-board/`）から決めます。そこにない場合（自分のマシンだけに入れたとき、プラグインのとき）は、エージェントがボードを開くときに渡す `root`、次に実行環境が知らせるセッションの作業フォルダを含む Git リポジトリのルート、最後に拡張が動いているフォルダの順に使います。環境変数 `SUDO_BOARD_PROJECT_ROOT` で指定することもできます。
 
 ## 変更するとき
 

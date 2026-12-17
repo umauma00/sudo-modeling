@@ -27,8 +27,9 @@ const COPILOT_HOME = process.env.COPILOT_HOME || join(homedir(), ".copilot");
 // The repository this session works in, defined everywhere in the kit as the folder
 // that holds .git (and .github). A copy installed in a repository sits at
 // <repo>/.github/extensions/<name>/, which names it exactly. A personal copy
-// (~/.copilot/extensions/<name>/) cannot tell: it starts from the directory the process
-// runs in, and takes the root the agent names when it opens the board.
+// (~/.copilot/extensions/<name>/) or a plugin cannot tell: it starts from the directory
+// the process runs in, and takes the root the agent names when it opens the board, or
+// else the repository around the session's working directory, when the runtime reports it.
 function installedRoot() {
     if (process.env.SUDO_BOARD_PROJECT_ROOT) return process.env.SUDO_BOARD_PROJECT_ROOT;
     const extensionsDir = dirname(ROOT);
@@ -60,6 +61,8 @@ let projectRoot = INSTALLED_ROOT || CWD_ROOT || process.cwd();
 // "known": the root is a repository we are sure of. When it is not, the board says so
 // instead of quietly sharing boards and specs between repositories.
 let rootKnown = Boolean(INSTALLED_ROOT || CWD_ROOT);
+// Set once the agent has named a root that the board could use.
+let rootNamed = false;
 
 // Boards are kept outside the repository, in one folder per repository, so that two
 // repositories that both model an "approval-flow" never open each other's board.
@@ -342,6 +345,18 @@ async function adoptRoot(value) {
     projectNoted = false;
     await loadInstances();
     return null;
+}
+
+// The session's working directory, when the runtime reports it on open. Like root, it
+// is used only where the install location could not say, and only inside a repository.
+async function adoptSessionRoot(workingDirectory) {
+    // A root the agent named once stays until it names another: a later open without one
+    // (a reopen, another turn) does not move the board to the session's folder.
+    if (INSTALLED_ROOT || rootNamed || typeof workingDirectory !== "string" || !isAbsolute(workingDirectory)) return;
+    const root = gitRootAround(workingDirectory);
+    if (!root) return;
+    const problem = await adoptRoot(root);
+    if (problem) log(problem, "warning");
 }
 
 function projectInfo() {
@@ -1251,8 +1266,8 @@ function buildPrompt(board, pending, comment, context) {
     lines.push(
         "sudo-modeling スキルの手順で続けてください。",
         "1. 回答を決定として記録する（update_board の decisions）。確度は答え方で決める。言い切った回答は confirmed、「たぶん」「とりあえず」のような留保つきは hypothesis、「分からない」は unverified。by には、回答した人の名前が分かるときだけ名前を書き、分からなければ「ボードの回答」と書く。",
-        "2. 影響する図・仮定・用語を更新し、回答済みの質問は closed: true にする。「違う」とされた仮定は、正しい内容を決定に残して remove するか、文面を直して確かめ直す。",
-        "3. 次に確かめるべき点を 2〜3 問だけ、図を指す選択式の質問として出す。",
+        "2. 影響する図・仮定・用語を更新し、回答済みの質問は closed: true にする。「違う」とされた仮定は、正しい内容が分かれば決定に残して remove する。分からなければ新しい質問にして、仮定は remove する。",
+        "3. 次の分かれ目（違っていたら作る範囲・データの形・業務のルールが変わるもの）だけを、図を指す選択式の質問にする（0〜3 問。なければ出さない）。細部は質問にせず、暫定値の一覧にする。前の暫定値の一覧で直されなかったものは、canvas.md の「ボードから回答が届いたとき」の 5 のとおり、その仮定に status: \"confirmed\" を送る。",
         "4. docs/model 配下のファイルも同じ内容に更新する。",
         "チャットには、変わった点と次に見てほしい箇所だけを短く書いてください。",
     );
@@ -1484,7 +1499,7 @@ async function approveSpec(board, rev) {
 
 // ---------- Canvas ----------
 
-const itemId = { type: "string", description: "安定した ID（例: A1, Q3, D-rule-2）。同じ ID で送ると上書き更新になる。" };
+const itemId = { type: "string", description: "安定した ID（例: A1, Q3, K2）。同じ ID で送ると上書き更新になる。" };
 const diagramRef = { type: "string", description: "この項目が指している図の id。省略すると全体扱い。" };
 
 const sudoBoard = createCanvas({
@@ -1548,9 +1563,9 @@ const sudoBoard = createCanvas({
                             type: "object",
                             properties: {
                                 id: itemId,
-                                text: { type: "string", description: "仮定を 1 文で（例: 応募者は本システムにログインしない）。文面を変えると、付いていた判定は外れる。" },
+                                text: { type: "string", description: "仮定を 1 文で（例: 応募者は本システムにログインしない）。細部の暫定値は「暫定値: 」で始める。文面を変えると、付いていた判定は外れる。" },
                                 ref: diagramRef,
-                                status: { type: "string", enum: ASSUMPTION_STATUS, description: "通常は送らない（新規は hypothesis）。ユーザーがチャットで判定を伝えたときだけ指定する。ボードには「チャットで反映」と表示される。" },
+                                status: { type: "string", enum: ASSUMPTION_STATUS, description: "通常は送らない（新規は hypothesis）。ユーザーがチャットで判定を伝えたときと、暫定値の一覧で直されなかったものを確定するときだけ指定する。ボードには「チャットで反映」と表示される。" },
                                 note: { type: "string", description: "そう仮定した理由や、違った場合の影響。" },
                             },
                             required: ["id"],
@@ -1558,7 +1573,7 @@ const sudoBoard = createCanvas({
                     },
                     questions: {
                         type: "array",
-                        description: "図を指す選択式の質問。一度に出すのは 2〜3 問まで。",
+                        description: "図を指す選択式の質問。聞くのは分かれ目だけで、一度に 0〜3 問。細部は質問にせず、暫定値（仮定）にする。",
                         items: {
                             type: "object",
                             properties: {
@@ -1700,8 +1715,14 @@ const sudoBoard = createCanvas({
     ],
     open: async (ctx) => {
         const input = ctx.input && typeof ctx.input === "object" ? ctx.input : {};
+        const named = typeof input.root === "string" && input.root.trim() !== "";
         const rootProblem = await adoptRoot(input.root);
         if (rootProblem) log(rootProblem, "warning");
+        else if (named) rootNamed = true;
+        // The root the agent names comes first. Without one, the runtime may say which
+        // folder the session works in; the repository around it beats a guess from where
+        // this process happened to start.
+        if (!named || rootProblem) await adoptSessionRoot(ctx.session?.workingDirectory);
         const boardId = input.boardId ? sanitizeBoardId(input.boardId) : boardIdFor(ctx.instanceId);
         if (instances.get(ctx.instanceId) !== boardId) {
             instances.set(ctx.instanceId, boardId);
