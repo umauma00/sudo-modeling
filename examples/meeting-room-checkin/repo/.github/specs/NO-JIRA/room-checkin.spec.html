@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="generator" content="sudo-modeling spec-html 1">
+<meta name="generator" content="sudo-modeling spec-html 2">
 <meta name="sudo-spec-source" content=".github/specs/NO-JIRA/room-checkin.spec.md">
 <meta name="sudo-spec-sha256" content="abf5bb370df9c0780f241c44f4bd661377159382bef3542b7c49a82417c71017">
 <meta name="sudo-model-sha256" content="023618e067355f5ff055dbd0a6a0bb7fec36d1ed0d5d838b9d58dae2b615e9a7">
@@ -107,7 +107,7 @@ a.ref:hover { text-decoration-color: currentColor; }
 .row:target, li:has(> .row:target), .uc:target, .ac:target { animation: flash 1.6s ease-out; }
 @keyframes flash { from { background: #FFF4C2; } to { background: transparent; } }
 
-body.focus-open .row.c-ok, body.focus-open .row:not(.has-tag), body.focus-open .step.c-ok, body.focus-open .ac.c-ok, body.focus-open .scope-out { opacity: .35; }
+body.focus-open .row.c-ok, body.focus-open .row:not(.has-tag), body.focus-open .step.c-ok, body.focus-open .ac.c-ok, body.focus-open .scope-out { opacity: .45; }
 
 ul.list, ol.rules { list-style: none; margin: 0; padding: 0; }
 ul.list > li { position: relative; }
@@ -238,6 +238,10 @@ details.more[open] > summary { border-bottom: 1px dotted var(--rule); }
 .dg li { padding: .3rem 0; border-top: 1px solid var(--rule-2); }
 .dg .ids { display: flex; flex-wrap: wrap; gap: .25rem .6rem; margin: 0 0 .25rem; font-weight: 700; }
 .dg .note { font-size: .8rem; }
+.digest-note { font-size: .8rem; color: var(--ink-2); margin: 1.5rem 0 .4rem; }
+.preface { margin-top: 1.5rem; }
+.ac-more { margin-top: .5rem; padding-right: calc(var(--mark-w) + 1.25rem); }
+pre.code { background: var(--rule-2); padding: .75rem 1rem; overflow-x: auto; font-size: .85rem; line-height: 1.6; border-radius: 3px; }
 
 .colophon { margin-top: 4rem; padding-top: 1.25rem; border-top: 1px solid var(--rule); font-size: .82rem; color: var(--ink-2); }
 .colophon p { margin: .3rem 0; max-width: 48rem; }
@@ -332,17 +336,19 @@ html.no-mermaid .no-mermaid-note { display: block; }
   </div>
 </header>
 
+
 <section class="sec sec-review" id="review">
   <h2>レビューで見るところ</h2>
   <p class="lede">行ごとに、確度を書いています（広い画面では右の欄）。<span class="c-hyp inline-mark">仮置き</span>と<span class="c-unv inline-mark">未確認</span>の行が、人の判断を待っているところです。</p>
-  <div class="tally" role="img" aria-label="確度の内訳: 確認済み 44 件、仮置き 6 件、未確認 0 件">
-  <div class="bar"><span class="bar-seg c-ok" style="flex-grow:44" title="確認済み 44 件"></span><span class="bar-seg c-hyp" style="flex-grow:6" title="仮置き 6 件"></span></div>
-  <ul class="tally-legend"><li class="c-ok"><span class="sw" aria-hidden="true"></span>確認済み<b>44</b></li><li class="c-hyp"><span class="sw" aria-hidden="true"></span>仮置き<b>6</b></li><li class="c-unv"><span class="sw" aria-hidden="true"></span>未確認<b>0</b></li></ul>
-  <p class="tally-note">確度の付いた行 50 件の内訳。「未確定事項と仮定」の章は、ほかの章の再掲なので数えていない。</p>
+  <div class="tally" role="img" aria-label="確度の内訳: 確認済み 44 件、仮置き 6 件、未確認 1 件">
+  <div class="bar"><span class="bar-seg c-ok" style="flex-grow:44" title="確認済み 44 件"></span><span class="bar-seg c-hyp" style="flex-grow:6" title="仮置き 6 件"></span><span class="bar-seg c-unv" style="flex-grow:1" title="未確認 1 件"></span></div>
+  <ul class="tally-legend"><li class="c-ok"><span class="sw" aria-hidden="true"></span>確認済み<b>44</b></li><li class="c-hyp"><span class="sw" aria-hidden="true"></span>仮置き<b>6</b></li><li class="c-unv"><span class="sw" aria-hidden="true"></span>未確認<b>1</b></li></ul>
+  <p class="tally-note">確度の付いた行 51 件の内訳。「未確定事項と仮定」の章からは、ほかの章にない項目（質問など）だけを数えている。</p>
 </div>
-  <div class="digest">
-  <section class="dg dg-before"><h3>実装の前に確かめること<span class="n">1 件</span></h3><ul><li><b class="rid">Q5</b> チェックインが記録された予約を、予約者と総務担当者が取り消せるか（早く終わったので空けたい場面）。</li></ul></section>
-  <section class="dg dg-assume"><h3>仮定のまま実装すること<span class="n">4 件</span></h3><ul><li><b class="rid"><a class="ref" href="#R5">R5</a></b> 自動解放は、開始 15 分後を過ぎてから 1 分以内に行う。</li><li><b class="rid"><a class="ref" href="#R13">R13</a></b> 引き継いだチェックインには、引き継いだことを記録する。</li><li><b class="rid"><a class="ref" href="#R15">R15</a></b> チェックインを取り消す操作はない。</li><li><b class="rid"><a class="ref" href="#R16">R16</a></b> URL を共有すれば離れた場所からチェックインできるが、防がない。</li></ul></section>
+  <p class="digest-note">「実装の前に確かめること」と「仮定のまま実装すること」は、「<a href="#s10">未確定事項と仮定</a>」からの抜粋（各項目の最初の文）です。</p>
+<div class="digest">
+  <section class="dg dg-before"><h3>実装の前に確かめること<span class="n">1 件</span></h3><ul><li><b class="rid">Q5</b> チェックインが記録された予約を、予約者と総務担当者が取り消せるか（早く終わったので空けたい場面）。…</li></ul></section>
+  <section class="dg dg-assume"><h3>仮定のまま実装すること<span class="n">4 件</span></h3><ul><li><b class="rid"><a class="ref" href="#R5">R5</a></b> 自動解放は、開始 15 分後を過ぎてから 1 分以内に行う。…</li><li><b class="rid"><a class="ref" href="#R13">R13</a></b> 引き継いだチェックインには、引き継いだことを記録する。…</li><li><b class="rid"><a class="ref" href="#R15">R15</a></b> チェックインを取り消す操作はない。…</li><li><b class="rid"><a class="ref" href="#R16">R16</a></b> URL を共有すれば離れた場所からチェックインできるが、防がない。…</li></ul></section>
   <section class="dg dg-noac"><h3>受入基準から参照されていないルール<span class="n">6 件</span></h3><p class="ids"><a class="ref" href="#R1">R1</a> <a class="ref" href="#R9">R9</a> <a class="ref" href="#R13">R13</a> <a class="ref" href="#R14">R14</a> <a class="ref" href="#R15">R15</a> <a class="ref" href="#R16">R16</a></p><p class="note">受入基準（AC）の根拠に挙がっていない R。場面（UC）の流れでは使われていることがある。</p></section>
 </div>
 </section>
@@ -375,7 +381,7 @@ html.no-mermaid .no-mermaid-note { display: block; }
   chk --&gt;|自動解放を&lt;br/&gt;知らせる（新）| mail</pre></div>
   <figcaption><span class="fig-n">図 1</span>作る範囲と、使う人・つながる外部システム<span class="fig-src">モデルの「S システム関連図」から</span></figcaption>
 </figure>
-<ul class="list d0"><li><div class="row c-ok has-tag "><div class="row-body"><span class="lbl">社員</span>会議室を予約し、取り消し、チェックインする人。社内 SSO でログインした社員なら誰でも使える。</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K4</span></span></div></div></li><li><div class="row c-ok has-tag "><div class="row-body"><span class="lbl">総務担当者</span>ほかの社員の予約も取り消せる人。</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K7</span></span></div></div></li><li><div class="row c-ok has-tag "><div class="row-body"><span class="lbl">会議室の入口の QR コード</span>読むと、その会議室のチェックインの画面が開く。</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K1</span></span></div></div></li><li><div class="row  has-tag "><div class="row-body"><span class="lbl">社内 SSO</span>ログインした社員のメールアドレスを、このシステムに渡す。</div><div class="row-mark"><span class="tag c-asis"><span class="tag-label">現状のまま</span></span></div></div></li><li><div class="row c-ok has-tag "><div class="row-body"><span class="lbl">メール</span>予約者への通知の送り先。予約の招待と取消に加えて、自動解放を知らせる。</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K6</span></span></div></div></li></ul>
+<ul class="list d0"><li><div class="row c-ok has-tag "><div class="row-body"><span class="lbl">社員:</span>会議室を予約し、取り消し、チェックインする人。社内 SSO でログインした社員なら誰でも使える。</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K4</span></span></div></div></li><li><div class="row c-ok has-tag "><div class="row-body"><span class="lbl">総務担当者:</span>ほかの社員の予約も取り消せる人。</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K7</span></span></div></div></li><li><div class="row c-ok has-tag "><div class="row-body"><span class="lbl">会議室の入口の QR コード:</span>読むと、その会議室のチェックインの画面が開く。</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K1</span></span></div></div></li><li><div class="row  has-tag "><div class="row-body"><span class="lbl">社内 SSO:</span>ログインした社員のメールアドレスを、このシステムに渡す。</div><div class="row-mark"><span class="tag c-asis"><span class="tag-label">現状のまま</span></span></div></div></li><li><div class="row c-ok has-tag "><div class="row-body"><span class="lbl">メール:</span>予約者への通知の送り先。予約の招待と取消に加えて、自動解放を知らせる。</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K6</span></span></div></div></li></ul>
 </section>
 
 <section class="sec" id="s3"><h2><span class="sec-n">3</span>用語</h2>
@@ -412,7 +418,7 @@ html.no-mermaid .no-mermaid-note { display: block; }
   note for ci &quot;引き継ぎは、続けて予約した&lt;br/&gt;前の予約から引き継いだか（仮説）&quot;</pre></div>
   <figcaption><span class="fig-n">図 2</span>概念と、そのあいだの関係<span class="fig-src">モデルの「D ドメインモデル図」から</span></figcaption>
 </figure>
-<ul class="list d0"><li><div class="row c-ok has-tag "><div class="row-body">会議室</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K16</span></span></div></div><ul class="list d1"><li><div class="row   "><div class="row-body"><span class="lbl">属性</span>名前（識別子）、階、定員</div><div class="row-mark"></div></div></li></ul></li><li><div class="row c-ok has-tag "><div class="row-body">予約</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K16</span></span></div></div><ul class="list d1"><li><div class="row   "><div class="row-body"><span class="lbl">属性</span>予約者、件名、開始、終了、状態（有効 / 取消 / 自動解放）、取消した人、取消日時、自動解放日時</div><div class="row-mark"></div></div></li></ul></li><li><div class="row c-ok has-tag "><div class="row-body">チェックイン</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K16</span></span></div></div><ul class="list d1"><li><div class="row  has-tag "><div class="row-body"><span class="lbl">属性</span>日時、チェックインした社員、引き継ぎかどうか</div><div class="row-mark"><span class="tag c-from"><span class="tag-refs"><a class="ref" href="#R13">R13</a></span><span class="tag-label">から</span></span></div></div></li></ul></li><li><div class="row   "><div class="row-body">関係:</div><div class="row-mark"></div></div><ul class="list d1"><li><div class="row c-ok has-tag "><div class="row-body">会議室 1 室は、予約を 0 件以上持つ。予約 1 件は、会議室 1 室のものである。</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K16</span></span></div></div></li><li><div class="row c-ok has-tag "><div class="row-body">予約 1 件は、チェックインを 0 件または 1 件持つ。</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K16</span></span></div></div></li></ul></li></ul>
+<ul class="list d0"><li><div class="row c-ok has-tag "><div class="row-body">会議室</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K16</span></span></div></div><ul class="list d1"><li><div class="row   "><div class="row-body"><span class="lbl">属性:</span>名前（識別子）、階、定員</div><div class="row-mark"></div></div></li></ul></li><li><div class="row c-ok has-tag "><div class="row-body">予約</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K16</span></span></div></div><ul class="list d1"><li><div class="row   "><div class="row-body"><span class="lbl">属性:</span>予約者、件名、開始、終了、状態（有効 / 取消 / 自動解放）、取消した人、取消日時、自動解放日時</div><div class="row-mark"></div></div></li></ul></li><li><div class="row c-ok has-tag "><div class="row-body">チェックイン</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K16</span></span></div></div><ul class="list d1"><li><div class="row  has-tag "><div class="row-body"><span class="lbl">属性:</span>日時、チェックインした社員、引き継ぎかどうか</div><div class="row-mark"><span class="tag c-from"><span class="tag-refs">（<a class="ref" href="#R13">R13</a>）</span></span></div></div></li></ul></li><li><div class="row   "><div class="row-body">関係:</div><div class="row-mark"></div></div><ul class="list d1"><li><div class="row c-ok has-tag "><div class="row-body">会議室 1 室は、予約を 0 件以上持つ。予約 1 件は、会議室 1 室のものである。</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K16</span></span></div></div></li><li><div class="row c-ok has-tag "><div class="row-body">予約 1 件は、チェックインを 0 件または 1 件持つ。</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K16</span></span></div></div></li></ul></li></ul>
 </section>
 
 <section class="sec" id="s5"><h2><span class="sec-n">5</span>ルールと制約</h2>
@@ -430,7 +436,7 @@ html.no-mermaid .no-mermaid-note { display: block; }
   有効 --&gt; [*]</pre></div>
   <figcaption><span class="fig-n">図 3</span>状態の移り変わり（予約）<span class="fig-src">モデルの「状態の移り変わり（予約）」から</span></figcaption>
 </figure>
-<ul class="list d0"><li><div class="row   "><div class="row-body">予約:</div><div class="row-mark"></div></div><ul class="list d1"><li><div class="row c-ok has-tag "><div class="row-body">（なし）→ 有効（社員が予約する）</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K16</span></span></div></div></li><li><div class="row c-ok has-tag "><div class="row-body">有効 → 取消（予約者か総務担当者が取り消す。チェックインが記録される前）</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K7</span></span></div></div></li><li><div class="row  has-tag "><div class="row-body">有効 → 自動解放（開始 15 分後までにチェックインが記録されない）</div><div class="row-mark"><span class="tag c-from"><span class="tag-refs"><a class="ref" href="#R4">R4</a></span><span class="tag-label">から</span></span></div></div></li><li><div class="row c-ok has-tag "><div class="row-body">チェックインを記録しても、予約の状態は変わらない。</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K16</span></span></div></div></li><li><div class="row c-ok has-tag "><div class="row-body">取消、自動解放からは、ほかの状態に移らない。</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K16</span></span></div></div></li></ul></li></ul>
+<ul class="list d0"><li><div class="row   "><div class="row-body">予約:</div><div class="row-mark"></div></div><ul class="list d1"><li><div class="row c-ok has-tag "><div class="row-body">（なし）→ 有効（社員が予約する）</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K16</span></span></div></div></li><li><div class="row c-ok has-tag "><div class="row-body">有効 → 取消（予約者か総務担当者が取り消す。チェックインが記録される前）</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K7</span></span></div></div></li><li><div class="row  has-tag "><div class="row-body">有効 → 自動解放（開始 15 分後までにチェックインが記録されない）</div><div class="row-mark"><span class="tag c-from"><span class="tag-refs">（<a class="ref" href="#R4">R4</a>）</span></span></div></div></li><li><div class="row c-ok has-tag "><div class="row-body">チェックインを記録しても、予約の状態は変わらない。</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K16</span></span></div></div></li><li><div class="row c-ok has-tag "><div class="row-body">取消、自動解放からは、ほかの状態に移らない。</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K16</span></span></div></div></li></ul></li></ul>
 </section>
 
 <section class="sec" id="s7"><h2><span class="sec-n">7</span>ユースケース</h2>
@@ -466,7 +472,7 @@ html.no-mermaid .no-mermaid-note { display: block; }
   <div class="step step-actor " role="listitem"><span class="step-n">1</span><div class="step-body">社員が、会議室と、開始時刻と終了時刻を選んで予約する。</div></div>
   <div class="step step-sys " role="listitem"><span class="step-n">2</span><div class="step-body">システムが、状態「有効」の予約を作り、予約者に招待のメールを送る。<span class="tag c-asis"><span class="tag-label">現状のまま</span></span></div></div>
 </div>
-  <div class="uc-fail"><h4>うまくいかない場合</h4><ul class="list d0"><li><div class="row  has-tag "><div class="row-body">開始時刻が、いまの時刻を含む 15 分の区切りの始まりより前である。システムは予約を受け付けない。</div><div class="row-mark"><span class="tag c-from"><span class="tag-refs"><a class="ref" href="#R7">R7</a></span><span class="tag-label">から</span></span></div></div></li><li><div class="row  has-tag "><div class="row-body">状態が「有効」の予約と時間が重なる。システムは予約を受け付けない。</div><div class="row-mark"><span class="tag c-asis"><span class="tag-label">現状のまま</span></span></div></div></li><li><div class="row  has-tag "><div class="row-body">状態が「自動解放」の予約とだけ時間が重なる。システムは予約を受け付ける。</div><div class="row-mark"><span class="tag c-from"><span class="tag-refs"><a class="ref" href="#R6">R6</a></span><span class="tag-label">から</span></span></div></div></li></ul></div>
+  <div class="uc-fail"><h4>うまくいかない場合</h4><ul class="list d0"><li><div class="row  has-tag "><div class="row-body">開始時刻が、いまの時刻を含む 15 分の区切りの始まりより前である。システムは予約を受け付けない。</div><div class="row-mark"><span class="tag c-from"><span class="tag-refs">（<a class="ref" href="#R7">R7</a>）</span></span></div></div></li><li><div class="row  has-tag "><div class="row-body">状態が「有効」の予約と時間が重なる。システムは予約を受け付けない。</div><div class="row-mark"><span class="tag c-asis"><span class="tag-label">現状のまま</span></span></div></div></li><li><div class="row  has-tag "><div class="row-body">状態が「自動解放」の予約とだけ時間が重なる。システムは予約を受け付ける。</div><div class="row-mark"><span class="tag c-from"><span class="tag-refs">（<a class="ref" href="#R6">R6</a>）</span></span></div></div></li></ul></div>
   
 </article>
 <article class="uc c-ok" id="UC2">
@@ -474,13 +480,13 @@ html.no-mermaid .no-mermaid-note { display: block; }
   <p class="uc-pre"><span class="k">事前条件</span>社員が、社内 SSO でログインしている。</p>
   <h4 class="flow-title">基本の流れ</h4><div class="flow" role="list" aria-label="チェックインするの基本の流れ">
   <div class="lane-head lane-actor">社員</div><div class="lane-head lane-sys">システム</div>
-  <div class="step step-actor " role="listitem"><span class="step-n">1</span><div class="step-body">社員が、会議室の入口の QR コードをスマートフォンで読む。<span class="tag c-from"><span class="tag-refs"><a class="ref" href="#R1">R1</a></span><span class="tag-label">から</span></span></div></div>
-  <div class="step step-sys " role="listitem"><span class="step-n">2</span><div class="step-body">システムが、その会議室で、いまチェックインの受付時間内にあり、まだチェックインのない「有効」の予約を出す。<span class="tag c-from"><span class="tag-refs"><a class="ref" href="#R2">R2</a></span><span class="tag-label">から</span></span></div></div>
-  <div class="step step-actor " role="listitem"><span class="step-n">3</span><div class="step-body">社員が、チェックインする。予約が 2 件出ているときは、1 件を選ぶ。<span class="tag c-from"><span class="tag-refs"><a class="ref" href="#R17">R17</a></span><span class="tag-label">から</span></span></div></div>
-  <div class="step step-sys " role="listitem"><span class="step-n">4</span><div class="step-body">システムが、その予約に、日時とチェックインした社員を記録する。<span class="tag c-from"><span class="tag-refs"><a class="ref" href="#R3">R3</a></span><span class="tag-label">から</span></span></div></div>
-  <div class="step step-actor " role="listitem"><span class="step-n">5</span><div class="step-body">その予約に続けて同じ予約者が同じ会議室を予約していれば、システムは続く予約にもチェックインを記録する。<span class="tag c-from"><span class="tag-refs"><a class="ref" href="#R11">R11</a> <a class="ref" href="#R12">R12</a> <a class="ref" href="#R13">R13</a></span><span class="tag-label">から</span></span></div></div>
+  <div class="step step-actor " role="listitem"><span class="step-n">1</span><div class="step-body">社員が、会議室の入口の QR コードをスマートフォンで読む。<span class="tag c-from"><span class="tag-refs">（<a class="ref" href="#R1">R1</a>）</span></span></div></div>
+  <div class="step step-sys " role="listitem"><span class="step-n">2</span><div class="step-body">システムが、その会議室で、いまチェックインの受付時間内にあり、まだチェックインのない「有効」の予約を出す。<span class="tag c-from"><span class="tag-refs">（<a class="ref" href="#R2">R2</a>）</span></span></div></div>
+  <div class="step step-actor " role="listitem"><span class="step-n">3</span><div class="step-body">社員が、チェックインする。予約が 2 件出ているときは、1 件を選ぶ。<span class="tag c-from"><span class="tag-refs">（<a class="ref" href="#R17">R17</a>）</span></span></div></div>
+  <div class="step step-sys " role="listitem"><span class="step-n">4</span><div class="step-body">システムが、その予約に、日時とチェックインした社員を記録する。<span class="tag c-from"><span class="tag-refs">（<a class="ref" href="#R3">R3</a>）</span></span></div></div>
+  <div class="step step-actor " role="listitem"><span class="step-n">5</span><div class="step-body">その予約に続けて同じ予約者が同じ会議室を予約していれば、システムは続く予約にもチェックインを記録する。<span class="tag c-from"><span class="tag-refs">（<a class="ref" href="#R11">R11</a>、<a class="ref" href="#R12">R12</a>、<a class="ref" href="#R13">R13</a>）</span></span></div></div>
 </div>
-  <div class="uc-fail"><h4>うまくいかない場合</h4><ul class="list d0"><li><div class="row  has-tag "><div class="row-body">その会議室に、いまチェックインの受付時間内の予約がない。システムはチェックインを受け付けず、理由を表示する。</div><div class="row-mark"><span class="tag c-from"><span class="tag-refs"><a class="ref" href="#R2">R2</a></span><span class="tag-label">から</span></span></div></div></li></ul></div>
+  <div class="uc-fail"><h4>うまくいかない場合</h4><ul class="list d0"><li><div class="row  has-tag "><div class="row-body">その会議室に、いまチェックインの受付時間内の予約がない。システムはチェックインを受け付けず、理由を表示する。</div><div class="row-mark"><span class="tag c-from"><span class="tag-refs">（<a class="ref" href="#R2">R2</a>）</span></span></div></div></li></ul></div>
   
 </article>
 <article class="uc c-ok" id="UC3">
@@ -488,8 +494,8 @@ html.no-mermaid .no-mermaid-note { display: block; }
   <p class="uc-pre"><span class="k">事前条件</span>状態「有効」の予約が、開始 15 分後を過ぎても、チェックインを持たない。</p>
   <h4 class="flow-title">基本の流れ</h4><div class="flow" role="list" aria-label="空予約を自動で解放するの基本の流れ">
   <div class="lane-head lane-actor">時間</div><div class="lane-head lane-sys">システム</div>
-  <div class="step step-sys " role="listitem"><span class="step-n">1</span><div class="step-body">システムが、その予約の状態を「自動解放」にし、自動で解放した日時を記録する。<span class="tag c-from"><span class="tag-refs"><a class="ref" href="#R4">R4</a> <a class="ref" href="#R5">R5</a> <a class="ref" href="#R9">R9</a> <a class="ref" href="#R10">R10</a></span><span class="tag-label">から</span></span></div></div>
-  <div class="step step-sys " role="listitem"><span class="step-n">2</span><div class="step-body">システムが、予約者に、自動で解放したことをメールで知らせる。<span class="tag c-from"><span class="tag-refs"><a class="ref" href="#R8">R8</a></span><span class="tag-label">から</span></span></div></div>
+  <div class="step step-sys " role="listitem"><span class="step-n">1</span><div class="step-body">システムが、その予約の状態を「自動解放」にし、自動で解放した日時を記録する。<span class="tag c-from"><span class="tag-refs">（<a class="ref" href="#R4">R4</a>、<a class="ref" href="#R5">R5</a>、<a class="ref" href="#R9">R9</a>、<a class="ref" href="#R10">R10</a>）</span></span></div></div>
+  <div class="step step-sys " role="listitem"><span class="step-n">2</span><div class="step-body">システムが、予約者に、自動で解放したことをメールで知らせる。<span class="tag c-from"><span class="tag-refs">（<a class="ref" href="#R8">R8</a>）</span></span></div></div>
 </div>
   <div class="uc-fail"><h4>うまくいかない場合</h4><p class="note">なし。</p></div>
   
@@ -499,7 +505,7 @@ html.no-mermaid .no-mermaid-note { display: block; }
   <p class="uc-pre"><span class="k">事前条件</span>状態「有効」の予約がある。</p>
   <h4 class="flow-title">基本の流れ</h4><div class="flow" role="list" aria-label="予約を取り消すの基本の流れ">
   <div class="lane-head lane-actor">社員、総務担当者</div><div class="lane-head lane-sys">システム</div>
-  <div class="step step-actor " role="listitem"><span class="step-n">1</span><div class="step-body">予約者か総務担当者が、予約を取り消す。<span class="tag c-from"><span class="tag-refs"><a class="ref" href="#R14">R14</a></span><span class="tag-label">から</span></span></div></div>
+  <div class="step step-actor " role="listitem"><span class="step-n">1</span><div class="step-body">予約者か総務担当者が、予約を取り消す。<span class="tag c-from"><span class="tag-refs">（<a class="ref" href="#R14">R14</a>）</span></span></div></div>
   <div class="step step-sys " role="listitem"><span class="step-n">2</span><div class="step-body">システムが、予約の状態を「取消」にし、取消した人と取消日時を記録し、予約者に取消のメールを送る。<span class="tag c-asis"><span class="tag-label">現状のまま</span></span></div></div>
 </div>
   <div class="uc-fail"><h4>うまくいかない場合</h4><ul class="list d0"><li><div class="row  has-tag "><div class="row-body">予約者でも総務担当者でもない社員が取り消そうとする。システムは受け付けない。</div><div class="row-mark"><span class="tag c-asis"><span class="tag-label">現状のまま</span></span></div></div></li><li><div class="row   "><div class="row-body">チェックインが記録された予約を取り消そうとする。扱いは未確認（10 の Q5）。</div><div class="row-mark"></div></div></li></ul></div>
@@ -512,42 +518,52 @@ html.no-mermaid .no-mermaid-note { display: block; }
 <article class="ac c-ok" id="AC1">
   <div class="row c-ok has-tag ac-head"><div class="row-body"><b class="rid">AC1</b></div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs"><a class="ref" href="#UC2">UC2</a>, <a class="ref" href="#R2">R2</a>, <a class="ref" href="#R3">R3</a></span></span></div></div>
   <dl class="gwt"><div class="gwt-row"><dt><span class="gwt-k">Given</span><span class="gwt-jp">前提</span></dt><dd>7F-A に、予約者が山田 太郎、10:00〜11:00 の「有効」の予約 #1201 がある。チェックインはない。いまは 9:55 である。</dd></div><div class="gwt-row"><dt><span class="gwt-k">When</span><span class="gwt-jp">操作</span></dt><dd>山田 太郎が、7F-A の入口の QR コードを読み、#1201 にチェックインする。</dd></div><div class="gwt-row"><dt><span class="gwt-k">Then</span><span class="gwt-jp">結果</span></dt><dd>#1201 に、日時 9:55、チェックインした社員 山田 太郎のチェックインが記録される。#1201 の状態は「有効」のままである。</dd></div></dl>
+  
 </article>
 <article class="ac c-ok" id="AC2">
   <div class="row c-ok has-tag ac-head"><div class="row-body"><b class="rid">AC2</b></div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs"><a class="ref" href="#UC3">UC3</a>, <a class="ref" href="#R4">R4</a></span></span></div></div>
   <dl class="gwt"><div class="gwt-row"><dt><span class="gwt-k">Given</span><span class="gwt-jp">前提</span></dt><dd><a class="ref" href="#AC1">AC1</a> のあとである。</dd></div><div class="gwt-row"><dt><span class="gwt-k">When</span><span class="gwt-jp">操作</span></dt><dd>10:16 になる。</dd></div><div class="gwt-row"><dt><span class="gwt-k">Then</span><span class="gwt-jp">結果</span></dt><dd>#1201 の状態は「有効」のままである。</dd></div></dl>
+  
 </article>
 <article class="ac c-hyp" id="AC3">
   <div class="row c-hyp has-tag ac-head"><div class="row-body"><b class="rid">AC3</b></div><div class="row-mark"><span class="tag c-hyp"><span class="tag-label">仮置き</span><span class="tag-refs"><a class="ref" href="#UC3">UC3</a>, <a class="ref" href="#R4">R4</a>, <a class="ref" href="#R5">R5</a>, <a class="ref" href="#R8">R8</a>, <a class="ref" href="#R10">R10</a></span></span></div></div>
   <dl class="gwt"><div class="gwt-row"><dt><span class="gwt-k">Given</span><span class="gwt-jp">前提</span></dt><dd>7F-B に、予約者が中村 美咲、14:00〜15:00 の「有効」の予約 #1202 がある。チェックインはない。</dd></div><div class="gwt-row"><dt><span class="gwt-k">When</span><span class="gwt-jp">操作</span></dt><dd>14:16 になる。</dd></div><div class="gwt-row"><dt><span class="gwt-k">Then</span><span class="gwt-jp">結果</span></dt><dd>#1202 の状態が「自動解放」になり、自動で解放した日時が記録されている。取消した人は記録されていない。中村 美咲に、自動で解放したことを知らせるメールが送られている。</dd></div></dl>
+  
 </article>
 <article class="ac c-ok" id="AC4">
   <div class="row c-ok has-tag ac-head"><div class="row-body"><b class="rid">AC4</b></div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs"><a class="ref" href="#UC1">UC1</a>, <a class="ref" href="#R6">R6</a></span></span></div></div>
   <dl class="gwt"><div class="gwt-row"><dt><span class="gwt-k">Given</span><span class="gwt-jp">前提</span></dt><dd><a class="ref" href="#AC3">AC3</a> のあとである。いまは 14:20 である。</dd></div><div class="gwt-row"><dt><span class="gwt-k">When</span><span class="gwt-jp">操作</span></dt><dd>高橋 健が、7F-B を 14:30〜15:00 で予約する。</dd></div><div class="gwt-row"><dt><span class="gwt-k">Then</span><span class="gwt-jp">結果</span></dt><dd>予約を受け付け、状態「有効」の予約ができる。</dd></div></dl>
+  
 </article>
 <article class="ac c-ok" id="AC5">
   <div class="row c-ok has-tag ac-head"><div class="row-body"><b class="rid">AC5</b></div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs"><a class="ref" href="#UC2">UC2</a>, <a class="ref" href="#R11">R11</a></span></span></div></div>
   <dl class="gwt"><div class="gwt-row"><dt><span class="gwt-k">Given</span><span class="gwt-jp">前提</span></dt><dd>7F-A に、予約者が山田 太郎の「有効」の予約 #1204（10:00〜11:00）と #1205（11:00〜12:00）がある。どちらにもチェックインはない。いまは 9:55 である。</dd></div><div class="gwt-row"><dt><span class="gwt-k">When</span><span class="gwt-jp">操作</span></dt><dd>山田 太郎が、#1204 にチェックインする。</dd></div><div class="gwt-row"><dt><span class="gwt-k">Then</span><span class="gwt-jp">結果</span></dt><dd>#1204 と #1205 の両方にチェックインが記録される。11:16 になっても、#1205 の状態は「有効」のままである。</dd></div></dl>
+  
 </article>
 <article class="ac c-ok" id="AC6">
   <div class="row c-ok has-tag ac-head"><div class="row-body"><b class="rid">AC6</b></div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs"><a class="ref" href="#UC2">UC2</a>, <a class="ref" href="#R12">R12</a></span></span></div></div>
   <dl class="gwt"><div class="gwt-row"><dt><span class="gwt-k">Given</span><span class="gwt-jp">前提</span></dt><dd>7F-A に、予約者が山田 太郎の「有効」の予約 #1204（10:00〜11:00）と #1209（11:15〜12:00）がある。いまは 9:55 である。</dd></div><div class="gwt-row"><dt><span class="gwt-k">When</span><span class="gwt-jp">操作</span></dt><dd>山田 太郎が、#1204 にチェックインする。そのあと #1209 には誰もチェックインしない。</dd></div><div class="gwt-row"><dt><span class="gwt-k">Then</span><span class="gwt-jp">結果</span></dt><dd>#1209 にはチェックインが記録されない。11:31 までに、#1209 の状態が「自動解放」になる。</dd></div></dl>
+  
 </article>
 <article class="ac c-ok" id="AC7">
   <div class="row c-ok has-tag ac-head"><div class="row-body"><b class="rid">AC7</b></div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs"><a class="ref" href="#UC1">UC1</a>, <a class="ref" href="#R6">R6</a>, <a class="ref" href="#R7">R7</a></span></span></div></div>
   <dl class="gwt"><div class="gwt-row"><dt><span class="gwt-k">Given</span><span class="gwt-jp">前提</span></dt><dd>7F-C の、予約者が佐々木 由美、16:00〜17:00 の予約 #1206 の状態が「自動解放」である。いまは 16:16 である。</dd></div><div class="gwt-row"><dt><span class="gwt-k">When</span><span class="gwt-jp">操作</span></dt><dd>小林 翔が、7F-C を 16:15〜16:45 で予約する。</dd></div><div class="gwt-row"><dt><span class="gwt-k">Then</span><span class="gwt-jp">結果</span></dt><dd>予約を受け付け、状態「有効」の予約ができる。</dd></div></dl>
+  
 </article>
 <article class="ac c-ok" id="AC8">
   <div class="row c-ok has-tag ac-head"><div class="row-body"><b class="rid">AC8</b></div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs"><a class="ref" href="#UC1">UC1</a>, <a class="ref" href="#R7">R7</a></span></span></div></div>
   <dl class="gwt"><div class="gwt-row"><dt><span class="gwt-k">Given</span><span class="gwt-jp">前提</span></dt><dd>いまは 16:16 である。</dd></div><div class="gwt-row"><dt><span class="gwt-k">When</span><span class="gwt-jp">操作</span></dt><dd>小林 翔が、空いている会議室を 16:00〜16:30 で予約する。</dd></div><div class="gwt-row"><dt><span class="gwt-k">Then</span><span class="gwt-jp">結果</span></dt><dd>予約は受け付けられない。</dd></div></dl>
+  
 </article>
 <article class="ac c-ok" id="AC9">
   <div class="row c-ok has-tag ac-head"><div class="row-body"><b class="rid">AC9</b></div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs"><a class="ref" href="#UC2">UC2</a>, <a class="ref" href="#R2">R2</a></span></span></div></div>
   <dl class="gwt"><div class="gwt-row"><dt><span class="gwt-k">Given</span><span class="gwt-jp">前提</span></dt><dd>7F-A に、10:00〜11:00 の「有効」の予約 #1201 だけがある。いまは 9:45 である。</dd></div><div class="gwt-row"><dt><span class="gwt-k">When</span><span class="gwt-jp">操作</span></dt><dd>社員が、7F-A の入口の QR コードを読む。</dd></div><div class="gwt-row"><dt><span class="gwt-k">Then</span><span class="gwt-jp">結果</span></dt><dd>チェックインできる予約は出ず、チェックインはできない。理由が表示される。</dd></div></dl>
+  
 </article>
 <article class="ac c-ok" id="AC10">
   <div class="row c-ok has-tag ac-head"><div class="row-body"><b class="rid">AC10</b></div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs"><a class="ref" href="#UC2">UC2</a>, <a class="ref" href="#R17">R17</a></span></span></div></div>
   <dl class="gwt"><div class="gwt-row"><dt><span class="gwt-k">Given</span><span class="gwt-jp">前提</span></dt><dd>7F-D に、10:00〜10:15 の「有効」の予約 #1210 と、10:15〜11:00 の「有効」の予約 #1211 がある（予約者は別の社員）。どちらにもチェックインはない。いまは 10:08 である。</dd></div><div class="gwt-row"><dt><span class="gwt-k">When</span><span class="gwt-jp">操作</span></dt><dd>社員が、7F-D の入口の QR コードを読む。</dd></div><div class="gwt-row"><dt><span class="gwt-k">Then</span><span class="gwt-jp">結果</span></dt><dd>画面に #1210 と #1211 の両方が出る。社員が #1211 を選んでチェックインすると、#1211 にだけチェックインが記録される。</dd></div></dl>
+  
 </article>
 <details class="more"><summary>具体例の図（O）を見る（4 件）</summary>
 <figure class="fig fig-small">
@@ -646,10 +662,10 @@ html.no-mermaid .no-mermaid-note { display: block; }
 
 <section class="sec" id="s9"><h2><span class="sec-n">9</span>既存システムとの関係</h2>
 <div class="sub"><h3>現状（as-is.md にある、コードで確かめた事実）</h3><ul class="list d0"><li><div class="row   "><div class="row-body">予約の状態は「有効（<code>active</code>）」と「取消（<code>cancelled</code>）」の 2 つだけである。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body">会議室が使われたかどうかを記録する仕組みはない。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body">時刻で動く処理（定期実行のジョブ）はない。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body">参加者の一覧は持っていない。招待のメールは予約者にだけ送る。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body">時間の重なりの判定は、状態が <code>active</code> の予約だけを数えている。</div><div class="row-mark"></div></div></li></ul></div>
-<div class="sub"><h3>触る場所</h3><ul class="list d0"><li><div class="row   "><div class="row-body"><span class="lbl"><code>src/reservations/</code></span>チェックイン、自動解放、引き継ぎを足す。開始時刻の確かめ方を <a class="ref" href="#R7">R7</a> に合わせて変える。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body"><span class="lbl"><code>db/migrations/</code></span>状態の値と、チェックインの記録、自動解放日時を足す。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body"><span class="lbl"><code>src/notify/mailer.js</code></span>自動解放のメールを足す。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body">定期実行の仕組みを、新しく足す（<a class="ref" href="#R5">R5</a>）。</div><div class="row-mark"></div></div></li></ul></div>
+<div class="sub"><h3>触る場所</h3><ul class="list d0"><li><div class="row   "><div class="row-body"><span class="lbl"><code>src/reservations/</code>:</span>チェックイン、自動解放、引き継ぎを足す。開始時刻の確かめ方を <a class="ref" href="#R7">R7</a> に合わせて変える。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body"><span class="lbl"><code>db/migrations/</code>:</span>状態の値と、チェックインの記録、自動解放日時を足す。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body"><span class="lbl"><code>src/notify/mailer.js</code>:</span>自動解放のメールを足す。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body">定期実行の仕組みを、新しく足す（<a class="ref" href="#R5">R5</a>）。</div><div class="row-mark"></div></div></li></ul></div>
 <div class="sub"><h3>守る決まり</h3><ul class="list d0"><li><div class="row   "><div class="row-body">サービスは <code>src/&lt;領域&gt;/</code> にクラスで置き、使うものをコンストラクタで受け取る。時刻は <code>clock</code> として受け取る（<code>ReservationService</code> と同じ）。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body">結果は <code>{ ok, errors }</code> で返し、理由は大文字のコード（例: <code>OVERLAP</code>）にする。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body">テストは <code>node:test</code> で書き、<code>TZ=Asia/Tokyo</code> で動かす。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body">予約、予約者、会議室、取消のコード上の名前は、既存の <code>Reservation</code>、<code>organizerEmail</code>、<code>Room</code>、<code>cancelled</code> を使う。</div><div class="row-mark"></div></div></li></ul></div>
 <div class="sub"><h3>変えてはいけないもの</h3><ul class="list d0"><li><div class="row   "><div class="row-body">1 回の予約は 3 時間まで、30 日先まで、8:00〜21:00、15 分単位、という既存の予約のルール（<code>src/reservations/rules.js</code>）。開始時刻の確かめ方だけは <a class="ref" href="#R7">R7</a> で変わる。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body"><code>src/legacy/RecurringReservation.js</code>。どこからも呼ばれていないが、今回の範囲ではない。</div><div class="row-mark"></div></div></li></ul></div>
-<div class="sub"><h3>現状との違い</h3><div class="table-wrap"><table class="diff"><thead><tr><th scope="col">現状</th><th scope="col">この仕様</th></tr></thead><tbody><tr><td>予約の状態は 2 つ。</td><td>3 つ（有効 / 取消 / 自動解放）。</td></tr><tr><td>開始時刻がいまより前の予約はできない（<code>IN_THE_PAST</code>）。</td><td>いまの時刻を含む 15 分の区切りの始まりまで、さかのぼってよい。</td></tr></tbody></table></div></div>
+<div class="sub"><h3>現状との違い</h3><div class="table-wrap"><table class="diff"><thead><tr><th scope="col">現状</th><th scope="col">この仕様</th></tr></thead><tbody><tr><td>予約の状態は 2 つ。</td><td>3 つ（有効 / 取消 / 自動解放）。（<a class="ref" href="#R4">R4</a>、<a class="ref" href="#R9">R9</a>）</td></tr><tr><td>開始時刻がいまより前の予約はできない（<code>IN_THE_PAST</code>）。</td><td>いまの時刻を含む 15 分の区切りの始まりまで、さかのぼってよい。（<a class="ref" href="#R7">R7</a>）</td></tr></tbody></table></div></div>
 <details class="more"><summary>現状の図と、この仕様のあとの図を並べて見る</summary><div class="compare"><figure class="fig ">
   <div class="diagram" data-mermaid><pre class="mermaid-src">flowchart TB
   emp[&quot;社員&quot;]
@@ -732,13 +748,13 @@ html.no-mermaid .no-mermaid-note { display: block; }
 
 <section class="sec" id="s10"><h2><span class="sec-n">10</span>未確定事項と仮定</h2>
 <div class="open open-before"><h3>実装の前に確かめること</h3><p class="open-sub">答えが出るまで、関係する部分を実装しない</p><ul class="list d0"><li><div class="row c-unv has-tag "><div class="row-body"><b class="rid">Q5</b> チェックインが記録された予約を、予約者と総務担当者が取り消せるか（早く終わったので空けたい場面）。聞く相手: 総務。答えが出るまで、取消の処理には手を入れない（いまの処理のままだと、チェックインのあとでも取り消せる）。</div><div class="row-mark"><span class="tag c-unv"><span class="tag-label">未確認</span></span></div></div></li></ul></div>
-<div class="open open-assume"><h3>仮定のまま実装してよいこと</h3><p class="open-sub">違っていたときに直しやすい形で実装する</p><ul class="list d0"><li><div class="row c-hyp has-tag " id="R5"><div class="row-body"><b class="rid">R5</b> 自動解放は、開始 15 分後を過ぎてから 1 分以内に行う。違っていた場合: 定期実行の間隔だけが変わる。間隔を 1 か所で持つ。</div><div class="row-mark"><span class="tag c-hyp"><span class="tag-label">仮置き</span><span class="tag-refs">A10</span></span></div></div></li><li><div class="row c-hyp has-tag " id="R13"><div class="row-body"><b class="rid">R13</b> 引き継いだチェックインには、引き継いだことを記録する。違っていた場合: 記録する項目が 1 つ減る。</div><div class="row-mark"><span class="tag c-hyp"><span class="tag-label">仮置き</span><span class="tag-refs">A9</span></span></div></div></li><li><div class="row c-hyp has-tag " id="R15"><div class="row-body"><b class="rid">R15</b> チェックインを取り消す操作はない。確認する相手: 総務。違っていた場合: 取り消す操作と、取り消したあと自動解放の対象に戻すかを決める必要がある。</div><div class="row-mark"><span class="tag c-hyp"><span class="tag-label">仮置き</span><span class="tag-refs">K8</span></span></div></div></li><li><div class="row c-hyp has-tag " id="R16"><div class="row-body"><b class="rid">R16</b> URL を共有すれば離れた場所からチェックインできるが、防がない。確認する相手: 総務。違っていた場合: その場にいることを確かめる仕組みが要り、範囲が広がる。</div><div class="row-mark"><span class="tag c-hyp"><span class="tag-label">仮置き</span><span class="tag-refs">A11</span></span></div></div></li></ul></div>
+<div class="open open-assume"><h3>仮定のまま実装してよいこと</h3><p class="open-sub">違っていたときに直しやすい形で実装する</p><ul class="list d0"><li><div class="row c-hyp has-tag "><div class="row-body"><b class="rid">R5</b> 自動解放は、開始 15 分後を過ぎてから 1 分以内に行う。違っていた場合: 定期実行の間隔だけが変わる。間隔を 1 か所で持つ。</div><div class="row-mark"><span class="tag c-hyp"><span class="tag-label">仮置き</span><span class="tag-refs">A10</span></span></div></div></li><li><div class="row c-hyp has-tag "><div class="row-body"><b class="rid">R13</b> 引き継いだチェックインには、引き継いだことを記録する。違っていた場合: 記録する項目が 1 つ減る。</div><div class="row-mark"><span class="tag c-hyp"><span class="tag-label">仮置き</span><span class="tag-refs">A9</span></span></div></div></li><li><div class="row c-hyp has-tag "><div class="row-body"><b class="rid">R15</b> チェックインを取り消す操作はない。確認する相手: 総務。違っていた場合: 取り消す操作と、取り消したあと自動解放の対象に戻すかを決める必要がある。</div><div class="row-mark"><span class="tag c-hyp"><span class="tag-label">仮置き</span><span class="tag-refs">K8</span></span></div></div></li><li><div class="row c-hyp has-tag "><div class="row-body"><b class="rid">R16</b> URL を共有すれば離れた場所からチェックインできるが、防がない。確認する相手: 総務。違っていた場合: その場にいることを確かめる仕組みが要り、範囲が広がる。</div><div class="row-mark"><span class="tag c-hyp"><span class="tag-label">仮置き</span><span class="tag-refs">A11</span></span></div></div></li></ul></div>
 <div class="open open-other"><h3>受入基準がまだないもの</h3><ul class="list d0"><li><div class="row   "><div class="row-body"><a class="ref" href="#R13">R13</a>（引き継ぎの記録）。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body"><a class="ref" href="#R14">R14</a>（チェックイン前の取消）。いまの取消のテストはあるが、チェックインと組み合わせた受入基準はない。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body"><a class="ref" href="#R15">R15</a>、<a class="ref" href="#R16">R16</a>。</div><div class="row-mark"></div></div></li></ul></div>
-<div class="open open-other"><h3>英語名が未確定の用語</h3><ul class="list d0"><li><div class="row   "><div class="row-body"><span class="lbl">チェックイン（候補</span>CheckIn）。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body"><span class="lbl">自動解放（候補</span>状態の値 <code>released</code>）。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body">引き継ぎ（候補なし）。</div><div class="row-mark"></div></div></li></ul></div>
+<div class="open open-other"><h3>英語名が未確定の用語</h3><ul class="list d0"><li><div class="row   "><div class="row-body"><span class="lbl">チェックイン（候補:</span>CheckIn）。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body"><span class="lbl">自動解放（候補:</span>状態の値 <code>released</code>）。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body">引き継ぎ（候補なし）。</div><div class="row-mark"></div></div></li></ul></div>
 </section>
 
 <section class="sec" id="s11"><h2><span class="sec-n">11</span>変更履歴</h2>
-<ul class="list d0"><li><div class="row   "><div class="row-body"><span class="lbl">版 1（2026-12-17）</span>初版。</div><div class="row-mark"></div></div></li></ul>
+<ul class="list d0"><li><div class="row   "><div class="row-body"><span class="lbl">版 1（2026-12-17）:</span>初版。</div><div class="row-mark"></div></div></li></ul>
 </section>
 
 <footer class="colophon">
@@ -748,12 +764,13 @@ html.no-mermaid .no-mermaid-note { display: block; }
 </footer>
 </main>
 </div>
-<script src="https://cdn.jsdelivr.net/npm/@mermaid-js/tiny@12.4.0/dist/mermaid.tiny.js" integrity="sha384-f/gxit8xff7HzczRbcTof6mBSo4lfqfGTKUIc+UKssAKVB8ZtP5p83Z/b+1HyyV0" crossorigin="anonymous"></script>
+<!--sudo:mermaid--><script src="https://cdn.jsdelivr.net/npm/@mermaid-js/tiny@12.4.0/dist/mermaid.tiny.js" integrity="sha384-f/gxit8xff7HzczRbcTof6mBSo4lfqfGTKUIc+UKssAKVB8ZtP5p83Z/b+1HyyV0" crossorigin="anonymous"></script><!--/sudo:mermaid-->
 <script>
 
 (function () {
   var toc = document.querySelector(".toc-d");
   if (toc && window.matchMedia("(max-width: 1080px)").matches) toc.open = false;
+  if (toc) toc.addEventListener("toggle", function () { if (!toc.open && !window.matchMedia("(max-width: 1080px)").matches) toc.open = true; });
   if (toc) toc.addEventListener("click", function (e) { if (e.target.closest("a") && window.matchMedia("(max-width: 1080px)").matches) toc.open = false; });
   var t = document.getElementById("focus-toggle");
   if (t) t.addEventListener("change", function () { document.body.classList.toggle("focus-open", t.checked); });

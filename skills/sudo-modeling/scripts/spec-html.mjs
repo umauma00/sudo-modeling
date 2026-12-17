@@ -14,7 +14,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const GENERATOR = "sudo-modeling spec-html 1";
+const GENERATOR = "sudo-modeling spec-html 2";
 const MERMAID_CDN = "https://cdn.jsdelivr.net/npm/@mermaid-js/tiny@12.4.0/dist/mermaid.tiny.js";
 const MERMAID_SRI = "sha384-f/gxit8xff7HzczRbcTof6mBSo4lfqfGTKUIc+UKssAKVB8ZtP5p83Z/b+1HyyV0";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -53,7 +53,10 @@ function findRoot(specPath) {
   const abs = path.resolve(specPath);
   const parts = abs.split(path.sep);
   const i = parts.lastIndexOf(".github");
-  if (i > 0) return parts.slice(0, i).join(path.sep) || path.sep;
+  if (i > 0) {
+    const r = parts.slice(0, i).join(path.sep);
+    return !r ? path.sep : /^[A-Za-z]:$/.test(r) ? r + path.sep : r;
+  }
   let dir = path.dirname(abs);
   while (true) {
     if (existsSync(path.join(dir, ".git"))) return dir;
@@ -94,12 +97,22 @@ function parseBlocks(lines) {
   let fence = null;
   for (const raw of lines) {
     if (fence) {
-      fence.text += raw + "\n";
-      if (/^\s*```\s*$/.test(raw)) { fence = null; }
+      if (/^\s*```\s*$/.test(raw)) { fence = null; continue; }
+      fence.text += raw.slice(Math.min(fence.indent, raw.match(/^\s*/)[0].length)) + "\n";
       continue;
     }
-    if (/^\s*```/.test(raw)) { fence = { kind: "code", text: raw + "\n" }; top.push(fence); continue; }
+    const fm = raw.match(/^(\s*)```/);
+    if (fm) {
+      fence = { kind: "code", text: "", indent: fm[1].length };
+      const last = stack[stack.length - 1];
+      // 箇条書きの中のコードは、その項目に付ける
+      if (fm[1].length > 0 && last.node !== root) (last.node.codes ||= []).push(fence);
+      else { stack.length = 1; top.push(fence); }
+      continue;
+    }
     if (!raw.trim()) continue;
+    const hm = raw.match(/^(#{3,6})\s+(.*)$/);
+    if (hm) { stack.length = 1; top.push({ kind: "heading", level: hm[1].length, text: hm[2] }); continue; }
     const m = raw.match(/^(\s*)(?:[-*]|(\d+)\.)\s+(.*)$/);
     if (m) {
       const indent = m[1].length;
@@ -147,7 +160,7 @@ function parseLine(text) {
   // 行末の（R4）（R4、R5）は、その行のもとになった R
   let from = null;
   const fm = rest.match(/\s*（((?:R\d+)(?:[、,]\s*R\d+)*)）\s*$/);
-  if (fm && !tag && !asis) { from = fm[1].split(/[、,]\s*/); rest = rest.slice(0, fm.index); }
+  if (fm && !tag && !asis) { from = fm[1]; rest = rest.slice(0, fm.index); }
   return { id, tag, asis, from, text: rest };
 }
 
@@ -156,6 +169,7 @@ function parseLine(text) {
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 let KNOWN_IDS = new Set();
+const WARNINGS = [];
 
 function inline(s) {
   // `code` と、それ以外を分けてから処理する
@@ -169,7 +183,7 @@ function inline(s) {
 }
 
 function tagHtml(tag, asis, from = null) {
-  if (from) return `<span class="tag c-from"><span class="tag-refs">${from.map((r) => inline(r)).join(" ")}</span><span class="tag-label">から</span></span>`;
+  if (from) return `<span class="tag c-from"><span class="tag-refs">（${inline(from)}）</span></span>`;
   if (tag) {
     const L = LEVELS[tag.level];
     return `<span class="tag ${L.cls}"><span class="tag-label">${L.label}</span>${tag.refs ? `<span class="tag-refs">${inline(tag.refs)}</span>` : ""}</span>`;
@@ -186,14 +200,23 @@ function row(body, tag, asis, { id = null, extraCls = "", from = null } = {}) {
   return `<div class="row ${levelCls(tag)} ${t ? "has-tag" : ""} ${extraCls}"${id ? ` id="${id}"` : ""}><div class="row-body">${body}</div><div class="row-mark">${t}</div></div>`;
 }
 
-function genericList(items, depth = 0) {
+function codes(it) {
+  return (it.codes || []).map((c) => `<pre class="code">${esc(c.text.replace(/\n$/, ""))}</pre>`).join("");
+}
+
+// 「ラベル: 内容」の項目の、内容の下に続く子の項目とコード
+function under(x, depth = 1) {
+  return x ? `${x.node.children.length ? genericList(x.node.children, depth) : ""}${codes(x.node)}` : "";
+}
+
+function genericList(items, depth = 0, anchors = true) {
   return `<ul class="list d${depth}">${items.map((it) => {
     const p = parseLine(it.text);
-    const lm = !p.id && p.text.match(/^([^:：。、]{1,24})[:：]\s+(.+)$/);
-    const body = p.id ? `<b class="rid">${p.id}</b> ${inline(p.text)}`
-      : lm ? `<span class="lbl">${inline(lm[1])}</span>${inline(lm[2])}` : inline(p.text);
-    const kids = it.children.length ? genericList(it.children, depth + 1) : "";
-    const anchor = p.id && /^(R|UC|AC)\d/.test(p.id) ? p.id : null;
+    const lm = !p.id && p.text.match(/^([^:：。、]{1,24}[:：])\s+(.+)$/);
+    const body = (p.id ? `<b class="rid">${p.id}</b> ${inline(p.text)}`
+      : lm ? `<span class="lbl">${inline(lm[1])}</span>${inline(lm[2])}` : inline(p.text)) + codes(it);
+    const kids = it.children.length ? genericList(it.children, Math.min(depth + 1, 2), anchors) : "";
+    const anchor = anchors && p.id && /^(R|UC|AC)\d/.test(p.id) ? p.id : null;
     return `<li>${row(body, p.tag, p.asis, { id: anchor, from: p.from })}${kids}</li>`;
   }).join("")}</ul>`;
 }
@@ -202,7 +225,8 @@ function genericBlocks(blocks) {
   return blocks.map((b) => {
     if (b.kind === "list") return genericList(b.items);
     if (b.kind === "para") return `<p class="note">${inline(b.text)}</p>`;
-    if (b.kind === "code") return `<pre class="code">${esc(b.text)}</pre>`;
+    if (b.kind === "code") return `<pre class="code">${esc(b.text.replace(/\n$/, ""))}</pre>`;
+    if (b.kind === "heading") return `<h${Math.min(b.level + 1, 6)} class="sub-h">${inline(b.text)}</h${Math.min(b.level + 1, 6)}>`;
     return "";
   }).join("\n");
 }
@@ -212,7 +236,7 @@ function byLabel(items) {
   const map = new Map();
   for (const it of items) {
     const m = it.text.match(/^([^:：]{1,40})[:：]\s*(.*)$/);
-    if (m) map.set(m[1].trim(), { rest: m[2], node: it });
+    if (m && !map.has(m[1].trim())) map.set(m[1].trim(), { rest: m[2], node: it });
   }
   return map;
 }
@@ -225,13 +249,16 @@ function findLabel(map, prefix) {
 
 function readModel(root, modelRel) {
   const out = { S: null, Sasis: null, U: null, D: null, Dasis: null, states: [], scenarios: [], files: [] };
-  if (!modelRel) return out;
+  if (!modelRel) { WARNINGS.push("「もとのモデル」の行がないので、図は入れていません。"); return out; }
   const dir = path.resolve(root, modelRel);
+  const rel = path.relative(root, dir);
+  if (rel.startsWith("..") || path.isAbsolute(rel)) { WARNINGS.push(`「もとのモデル」（${modelRel}）がリポジトリの外を指しているので、図は入れていません。`); return out; }
+  if (!existsSync(dir)) { WARNINGS.push(`「もとのモデル」のフォルダ（${modelRel}）がないので、図は入れていません。`); return out; }
   const take = (file) => {
     const p = path.join(dir, file);
     if (!existsSync(p)) return null;
     const text = readFileSync(p, "utf8");
-    out.files.push({ name: path.relative(root, p).split(path.sep).join("/"), hash: sha(text) });
+    out.files.push({ name: path.relative(root, p).split(path.sep).join("/"), hash: sha(text.replace(/\r\n?/g, "\n")) });
     return text;
   };
   const mermaidBlocks = (text) => {
@@ -307,8 +334,8 @@ function renderPurpose(blocks) {
   if (!purpose && !inS && !outS) return genericBlocks(blocks);
   const used = new Set([purpose, inS, outS].filter(Boolean).map((x) => x.node));
   const restItems = items.filter((it) => !used.has(it));
-  const scope = (x, cls, title) => x ? `<div class="scope ${cls}"><h3>${title}</h3>${x.rest ? `<p class="note">${inline(x.rest)}</p>` : ""}${x.node.children.length ? genericList(x.node.children) : ""}</div>` : "";
-  return `${purpose ? `<p class="purpose">${inline(purpose.rest)}</p>` : ""}
+  const scope = (x, cls, title) => x ? `<div class="scope ${cls}"><h3>${title}</h3>${x.rest ? `<p class="note">${inline(x.rest)}</p>` : ""}${x.node.children.length ? genericList(x.node.children) : ""}${codes(x.node)}</div>` : "";
+  return `${purpose ? `<p class="purpose">${inline(purpose.rest)}</p>${under(purpose)}` : ""}
 <div class="scopes">${scope(inS, "scope-in", "作るもの")}${scope(outS, "scope-out", "作らないもの")}</div>
 ${restItems.length ? genericList(restItems) : ""}
 ${blocks.filter((b) => b.kind !== "list").map((b) => genericBlocks([b])).join("")}`;
@@ -393,16 +420,17 @@ function renderUseCases(blocks, model, modelRel) {
     const sp = parseLine(s.text);
     const sys = isSystemStep(sp.text);
     const n = s.ordered ?? i + 1;
-    return `<div class="step ${sys ? "step-sys" : "step-actor"} ${levelCls(sp.tag)}" role="listitem"><span class="step-n">${n}</span><div class="step-body">${inline(sp.text)}${tagHtml(sp.tag, sp.asis, sp.from)}${s.children.length ? genericList(s.children, 1) : ""}</div></div>`;
+    return `<div class="step ${sys ? "step-sys" : "step-actor"} ${levelCls(sp.tag)}" role="listitem"><span class="step-n">${n}</span><div class="step-body">${inline(sp.text)}${codes(s)}${tagHtml(sp.tag, sp.asis, sp.from)}${s.children.length ? genericList(s.children, 1) : ""}</div></div>`;
   }).join("\n  ")}
-</div>${flow.rest ? `<p class="note">${inline(flow.rest)}</p>` : ""}`;
+</div>${flow.rest ? `<p class="note">${inline(flow.rest)}</p>` : ""}${codes(flow.node)}`;
       }
+      const ucCodes = codes(it);
       out.push(`<article class="uc ${levelCls(p.tag)}" id="${p.id}">
   <header class="uc-head">${row(`<b class="rid">${p.id}</b><span class="uc-name">${inline(name)}</span>${actor ? `<span class="uc-actor">${inline(actor)}</span>` : ""}${note ? `<span class="uc-note">${inline(note)}</span>` : ""}`, p.tag, p.asis)}</header>
-  ${pre ? `<p class="uc-pre"><span class="k">事前条件</span>${inline(pre.rest)}</p>` : ""}
+  ${pre ? `<p class="uc-pre"><span class="k">事前条件</span>${inline(pre.rest)}</p>${under(pre)}` : ""}
   ${flowHtml}
-  ${fail ? `<div class="uc-fail"><h4>うまくいかない場合</h4>${fail.rest ? `<p class="note">${inline(fail.rest)}</p>` : ""}${fail.node.children.length ? genericList(fail.node.children) : ""}</div>` : ""}
-  ${others.length ? genericList(others) : ""}
+  ${fail ? `<div class="uc-fail"><h4>うまくいかない場合</h4>${fail.rest ? `<p class="note">${inline(fail.rest)}</p>` : ""}${fail.node.children.length ? genericList(fail.node.children) : ""}${codes(fail.node)}</div>` : ""}
+  ${others.length ? genericList(others) : ""}${ucCodes}
 </article>`);
     }
   }
@@ -418,10 +446,13 @@ function renderAcceptance(blocks, model, modelRel) {
       const map = byLabel(it.children);
       const g = findLabel(map, "Given"), w = findLabel(map, "When"), t = findLabel(map, "Then");
       if (!p.id || !(g || w || t)) { out.push(genericList([it])); continue; }
-      const part = (x, k, jp) => x ? `<div class="gwt-row"><dt><span class="gwt-k">${k}</span><span class="gwt-jp">${jp}</span></dt><dd>${inline(x.rest)}</dd></div>` : "";
+      const part = (x, k, jp) => x ? `<div class="gwt-row"><dt><span class="gwt-k">${k}</span><span class="gwt-jp">${jp}</span></dt><dd>${inline(x.rest)}${under(x)}</dd></div>` : "";
+      const usedAc = new Set([g, w, t].filter(Boolean).map((x) => x.node));
+      const acOthers = it.children.filter((c) => !usedAc.has(c));
       out.push(`<article class="ac ${levelCls(p.tag)}" id="${p.id}">
   ${row(`<b class="rid">${p.id}</b>${p.text ? `<span>${inline(p.text)}</span>` : ""}`, p.tag, p.asis, { extraCls: "ac-head" })}
-  <dl class="gwt">${part(g, "Given", "前提")}${part(w, "When", "操作")}${part(t, "Then", "結果")}</dl>
+  <dl class="gwt">${part(g, "Given", "前提")}${part(w, "When", "操作")}${part(t, "Then", "結果")}</dl>${codes(it)}
+  ${acOthers.length ? `<div class="ac-more">${genericList(acOthers, 1)}</div>` : ""}
 </article>`);
     }
   }
@@ -445,8 +476,7 @@ function renderExisting(blocks, model, modelRel) {
         const rows = it.children.map((c) => {
           const m = c.text.match(/^現状[:：]\s*(.*?)\s*この仕様[:：]\s*(.*)$/);
           if (!m) return null;
-          const p = parseLine(m[2]);
-          return `<tr><td>${inline(m[1])}</td><td>${inline(p.text)}</td></tr>`;
+          return `<tr><td>${inline(m[1])}</td><td>${inline(m[2])}</td></tr>`;
         });
         if (rows.every(Boolean)) {
           out.push(`<div class="sub"><h3>現状との違い</h3><div class="table-wrap"><table class="diff"><thead><tr><th scope="col">現状</th><th scope="col">この仕様</th></tr></thead><tbody>${rows.join("")}</tbody></table></div></div>`);
@@ -454,7 +484,7 @@ function renderExisting(blocks, model, modelRel) {
         }
       }
       const m = it.text.match(/^([^:：]{1,40})[:：]\s*(.*)$/);
-      if (m && it.children.length) out.push(`<div class="sub"><h3>${inline(m[1])}</h3>${m[2] ? `<p class="note">${inline(m[2])}</p>` : ""}${genericList(it.children)}</div>`);
+      if (m && it.children.length) out.push(`<div class="sub"><h3>${inline(m[1])}</h3>${m[2] ? `<p class="note">${inline(m[2])}</p>` : ""}${genericList(it.children)}${codes(it)}</div>`);
       else out.push(genericList([it]));
     }
   }
@@ -477,7 +507,7 @@ function renderOpen(blocks) {
       const title = m ? m[1] : it.text;
       const sub = m && m[2] ? m[2] : "";
       const kind = /実装の前/.test(title) ? "open-before" : /仮定のまま/.test(title) ? "open-assume" : "open-other";
-      out.push(`<div class="open ${kind}"><h3>${inline(title)}</h3>${sub ? `<p class="open-sub">${inline(sub)}</p>` : ""}${it.children.length ? genericList(it.children) : `<p class="note">なし</p>`}</div>`);
+      out.push(`<div class="open ${kind}"><h3>${inline(title)}</h3>${sub ? `<p class="open-sub">${inline(sub)}</p>` : ""}${it.children.length ? genericList(it.children, 0, false) : (m ? `<p class="note">なし</p>` : "")}${codes(it)}</div>`);
     }
   }
   return out.join("\n");
@@ -490,12 +520,15 @@ function collectTags(sections) {
   const coverage = new Map();
   const cov = (id) => { if (!coverage.has(id)) coverage.set(id, { ac: new Set(), uc: new Set() }); return coverage.get(id); };
   const ids = new Set();
+  const tagged = new Set();
+  const isOpen = (sec) => sec.num === "10" || /未確定/.test(sec.title);
   const walk = (items, sec) => {
     for (const it of items) {
       const p = parseLine(it.text);
       if (p.id && /^(R|UC|AC)\d/.test(p.id)) ids.add(p.id);
-      // 「10. 未確定事項と仮定」は 5 の R を並べ直したものなので、数えない
-      if (p.tag && !/未確定/.test(sec.title)) counts[p.tag.level]++;
+      // 「10. 未確定事項と仮定」は、ほかの章にある項目（R など）の再掲を数えない。そこにしかない項目（質問など）は数える
+      if (p.tag && (!isOpen(sec) || !p.id || !tagged.has(p.id))) counts[p.tag.level]++;
+      if (p.tag && p.id && !isOpen(sec)) tagged.add(p.id);
       if (p.id && /^AC/.test(p.id) && p.tag) for (const r of p.tag.refs.match(/\bR\d+\b/g) || []) cov(r).ac.add(p.id);
       if (p.id && /^UC/.test(p.id)) {
         const refs = JSON.stringify(it).match(/\bR\d+\b/g) || [];
@@ -504,12 +537,15 @@ function collectTags(sections) {
       walk(it.children, sec);
     }
   };
-  for (const s of sections) {
+  // 10 章は最後に数える（ほかの章で確度の付いた ID を先に集めるため）
+  const ordered = [...sections.filter((x) => !isOpen(x)), ...sections.filter(isOpen)];
+  for (const s of ordered) {
     for (const b of parseBlocks(s.lines)) if (b.kind === "list") walk(b.items, s);
   }
   return { counts, coverage, ids };
 }
 
+const HEADER_KEYS = ["状態", "版", "承認", "JIRA", "もとのモデル"];
 function headerFields(lines) {
   const f = {};
   for (const l of lines) {
@@ -527,12 +563,12 @@ function summaryBar(counts) {
   return `<div class="tally" role="img" aria-label="確度の内訳: 確認済み ${counts.confirmed} 件、仮置き ${counts.hypothesis} 件、未確認 ${counts.unverified} 件">
   <div class="bar">${seg("confirmed")}${seg("hypothesis")}${seg("unverified")}</div>
   <ul class="tally-legend">${legend("confirmed")}${legend("hypothesis")}${legend("unverified")}</ul>
-  <p class="tally-note">確度の付いた行 ${total} 件の内訳。「未確定事項と仮定」の章は、ほかの章の再掲なので数えていない。</p>
+  <p class="tally-note">確度の付いた行 ${total} 件の内訳。「未確定事項と仮定」の章からは、ほかの章にない項目（質問など）だけを数えている。</p>
 </div>`;
 }
 
 function reviewDigest(sections, coverage, ruleIds) {
-  const open = sections.find((s) => /未確定/.test(s.title));
+  const open = sections.find((s) => s.num === "10" && /^未確定/.test(s.title));
   const groups = [];
   if (open) {
     for (const b of parseBlocks(open.lines)) {
@@ -541,8 +577,7 @@ function reviewDigest(sections, coverage, ruleIds) {
         const title = it.text.replace(/（.*）/, "").replace(/[:：]\s*$/, "");
         const ids = it.children.map((c) => {
           const p = parseLine(c.text);
-          const head = p.id || (c.text.match(/^((?:R|Q|A|K)\d+)/) || [])[1] || "";
-          return { head, text: p.id ? p.text : c.text.replace(/^((?:R|Q|A|K)\d+)\s*/, "").replace(/\s*\[[^\]]*\]\s*/, " ") };
+          return { head: p.id || "", text: p.text };
         });
         groups.push({ title, ids });
       }
@@ -551,9 +586,15 @@ function reviewDigest(sections, coverage, ruleIds) {
   const before = groups.find((g) => /実装の前/.test(g.title));
   const assume = groups.find((g) => /仮定のまま/.test(g.title));
   const noAc = ruleIds.filter((r) => !(coverage.get(r)?.ac.size));
-  const clip = (s) => (s.length > 60 ? s.slice(0, 58) + "…" : s);
-  const li = (x) => `<li>${x.head ? `<b class="rid">${KNOWN_IDS.has(x.head) ? `<a class="ref" href="#${x.head}">${x.head}</a>` : esc(x.head)}</b> ` : ""}${inline(clip(x.text.split(/。/)[0] + "。"))}</li>`;
-  return `<div class="digest">
+  // 抜粋: 最初の文だけ、長ければ途中まで。全文は 10 章にある
+  const clip = (t) => {
+    const first = t.match(/^[^。]*。?/)[0];
+    const c = first.length > 60 ? first.slice(0, 58) + "…" : first;
+    return c.length < t.length && !c.endsWith("…") ? c + "…" : c;
+  };
+  const li = (x) => `<li>${x.head ? `<b class="rid">${KNOWN_IDS.has(x.head) ? `<a class="ref" href="#${x.head}">${x.head}</a>` : esc(x.head)}</b> ` : ""}${inline(clip(x.text))}</li>`;
+  return `<p class="digest-note">「実装の前に確かめること」と「仮定のまま実装すること」は、「${open ? `<a href="#s${open.num ?? ""}">${esc(open.title)}</a>` : "未確定事項と仮定"}」からの抜粋（各項目の最初の文）です。</p>
+<div class="digest">
   <section class="dg dg-before"><h3>実装の前に確かめること<span class="n">${before ? before.ids.length : 0} 件</span></h3>${before && before.ids.length ? `<ul>${before.ids.map(li).join("")}</ul>` : `<p class="note">なし</p>`}</section>
   <section class="dg dg-assume"><h3>仮定のまま実装すること<span class="n">${assume ? assume.ids.length : 0} 件</span></h3>${assume && assume.ids.length ? `<ul>${assume.ids.map(li).join("")}</ul>` : `<p class="note">なし</p>`}</section>
   <section class="dg dg-noac"><h3>受入基準から参照されていないルール<span class="n">${noAc.length} 件</span></h3>${noAc.length ? `<p class="ids">${noAc.map((r) => `<a class="ref" href="#${r}">${r}</a>`).join(" ")}</p><p class="note">受入基準（AC）の根拠に挙がっていない R。場面（UC）の流れでは使われていることがある。</p>` : `<p class="note">なし。すべての R が、どれかの受入基準の根拠に挙がっている。</p>`}</section>
@@ -562,18 +603,20 @@ function reviewDigest(sections, coverage, ruleIds) {
 
 export function build(specText, { root, specRel, mermaidInline = null } = {}) {
   FIG_N = 0;
+  WARNINGS.length = 0;
   const doc = splitSections(specText);
   const head = headerFields(doc.header);
   const modelRel = head["もとのモデル"] || "";
   const model = readModel(root, modelRel.replace(/\/$/, ""));
   const { counts, coverage, ids } = collectTags(doc.sections);
   KNOWN_IDS = ids;
-  const ruleSec = doc.sections.find((s) => s.num === "5" || /ルールと制約/.test(s.title));
+  const ruleSec = doc.sections.find((s) => s.num === "5" && /^ルールと制約/.test(s.title));
   const ruleIds = ruleSec ? [...new Set(parseBlocks(ruleSec.lines).flatMap((b) => b.kind === "list" ? b.items.map((i) => parseLine(i.text).id).filter(Boolean) : []))] : [];
 
   const titleFull = doc.title || "引き渡し仕様";
-  const [titleMain, titleSub] = titleFull.includes(":") || titleFull.includes("：")
-    ? titleFull.split(/[:：]\s*/, 2) : [titleFull, ""];
+  const ci = titleFull.search(/[:：]/);
+  const titleMain = ci >= 0 ? titleFull.slice(0, ci).trim() : titleFull;
+  const titleSub = ci >= 0 ? titleFull.slice(ci + 1).trim() : "";
   const status = head["状態"] || "";
   const confirmed = /確定/.test(status) && !/下書き/.test(status);
 
@@ -584,32 +627,38 @@ export function build(specText, { root, specRel, mermaidInline = null } = {}) {
     const blocks = parseBlocks(s.lines);
     const t = s.title;
     let body;
-    if (s.num === "0" || /読み方/.test(t)) {
+    if (s.num === "0" && /読み方/.test(t)) {
       toc.push({ anchor, num: s.num, title: t });
       sectionHtml.push(`<section class="sec sec-readme" id="${anchor}"><details><summary><h2><span class="sec-n">${s.num ?? ""}</span>${inline(t)}</h2><span class="hint">実装する側への指示。開いて読む</span></summary>${genericBlocks(blocks)}</details></section>`);
       continue;
     }
-    if (/目的/.test(t)) body = renderPurpose(blocks);
-    else if (/人と外部/.test(t)) body = renderActors(blocks, model, modelRel);
-    else if (/用語/.test(t)) body = renderGlossary(blocks);
-    else if (/概念/.test(t)) body = renderConcepts(blocks, model, modelRel);
-    else if (/ルールと制約/.test(t)) body = renderRules(blocks, coverage);
-    else if (/状態/.test(t)) body = renderStates(blocks, model, modelRel);
-    else if (/ユースケース/.test(t)) body = renderUseCases(blocks, model, modelRel);
-    else if (/受入基準/.test(t)) body = renderAcceptance(blocks, model, modelRel);
-    else if (/既存/.test(t)) body = renderExisting(blocks, model, modelRel);
-    else if (/未確定/.test(t)) body = renderOpen(blocks);
+    // 章は番号と見出しの両方が handoff.md のテンプレートと合うときだけ、専用の形で描く
+    const is = (n, re) => s.num === n && re.test(t);
+    if (is("1", /^目的/)) body = renderPurpose(blocks);
+    else if (is("2", /^人と外部/)) body = renderActors(blocks, model, modelRel);
+    else if (is("3", /^用語/)) body = renderGlossary(blocks);
+    else if (is("4", /^概念/)) body = renderConcepts(blocks, model, modelRel);
+    else if (is("5", /^ルールと制約/)) body = renderRules(blocks, coverage);
+    else if (is("6", /^状態/)) body = renderStates(blocks, model, modelRel);
+    else if (is("7", /^ユースケース/)) body = renderUseCases(blocks, model, modelRel);
+    else if (is("8", /^受入基準/)) body = renderAcceptance(blocks, model, modelRel);
+    else if (is("9", /^既存/)) body = renderExisting(blocks, model, modelRel);
+    else if (is("10", /^未確定/)) body = renderOpen(blocks);
     else body = genericBlocks(blocks);
     toc.push({ anchor, num: s.num, title: t });
     sectionHtml.push(`<section class="sec" id="${anchor}"><h2><span class="sec-n">${s.num ?? ""}</span>${inline(t)}</h2>\n${body}\n</section>`);
   }
 
-  const specHash = sha(specText);
+  const specHash = sha(specText.replace(/\r\n?/g, "\n"));
   const modelHash = sha(model.files.map((f) => `${f.name}:${f.hash}`).join("\n"));
-  const mermaidTag = mermaidInline
+  const mermaidTag = "<!--sudo:mermaid-->" + (mermaidInline
     ? `<script>${mermaidInline.replace(/<\/script/gi, "<\\/script")}</script>`
-    : `<script src="${MERMAID_CDN}" integrity="${MERMAID_SRI}" crossorigin="anonymous"></script>`;
+    : `<script src="${MERMAID_CDN}" integrity="${MERMAID_SRI}" crossorigin="anonymous"></script>`) + "<!--/sudo:mermaid-->";
 
+  // 冒頭の 5 行のほかに、最初の章より前に書かれたもの
+  const preface = parseBlocks(doc.header).map((b) => b.kind === "list"
+    ? { ...b, items: b.items.filter((it) => !HEADER_KEYS.some((k) => new RegExp(`^${k}[:：]`).test(it.text))) } : b)
+    .filter((b) => b.kind !== "list" || b.items.length);
   const meta = (k) => head[k] ? `<div><dt>${k}</dt><dd>${inline(head[k])}</dd></div>` : "";
 
   return `<!DOCTYPE html>
@@ -653,6 +702,7 @@ ${CSS}
     <div class="ap-cell ap-stamp"><span class="ap-k">承認</span>${confirmed ? `<span class="stamp" aria-hidden="true">確定</span>` : ""}<span class="ap-v">${esc(head["承認"] || "（未承認）")}</span></div>
   </div>
 </header>
+${preface.length ? `<div class="preface">${genericBlocks(preface)}</div>` : ""}
 
 <section class="sec sec-review" id="review">
   <h2>レビューで見るところ</h2>
@@ -779,7 +829,7 @@ a.ref:hover { text-decoration-color: currentColor; }
 .row:target, li:has(> .row:target), .uc:target, .ac:target { animation: flash 1.6s ease-out; }
 @keyframes flash { from { background: #FFF4C2; } to { background: transparent; } }
 
-body.focus-open .row.c-ok, body.focus-open .row:not(.has-tag), body.focus-open .step.c-ok, body.focus-open .ac.c-ok, body.focus-open .scope-out { opacity: .35; }
+body.focus-open .row.c-ok, body.focus-open .row:not(.has-tag), body.focus-open .step.c-ok, body.focus-open .ac.c-ok, body.focus-open .scope-out { opacity: .45; }
 
 ul.list, ol.rules { list-style: none; margin: 0; padding: 0; }
 ul.list > li { position: relative; }
@@ -910,6 +960,10 @@ details.more[open] > summary { border-bottom: 1px dotted var(--rule); }
 .dg li { padding: .3rem 0; border-top: 1px solid var(--rule-2); }
 .dg .ids { display: flex; flex-wrap: wrap; gap: .25rem .6rem; margin: 0 0 .25rem; font-weight: 700; }
 .dg .note { font-size: .8rem; }
+.digest-note { font-size: .8rem; color: var(--ink-2); margin: 1.5rem 0 .4rem; }
+.preface { margin-top: 1.5rem; }
+.ac-more { margin-top: .5rem; padding-right: calc(var(--mark-w) + 1.25rem); }
+pre.code { background: var(--rule-2); padding: .75rem 1rem; overflow-x: auto; font-size: .85rem; line-height: 1.6; border-radius: 3px; }
 
 .colophon { margin-top: 4rem; padding-top: 1.25rem; border-top: 1px solid var(--rule); font-size: .82rem; color: var(--ink-2); }
 .colophon p { margin: .3rem 0; max-width: 48rem; }
@@ -968,6 +1022,7 @@ const CLIENT_JS = String.raw`
 (function () {
   var toc = document.querySelector(".toc-d");
   if (toc && window.matchMedia("(max-width: 1080px)").matches) toc.open = false;
+  if (toc) toc.addEventListener("toggle", function () { if (!toc.open && !window.matchMedia("(max-width: 1080px)").matches) toc.open = true; });
   if (toc) toc.addEventListener("click", function (e) { if (e.target.closest("a") && window.matchMedia("(max-width: 1080px)").matches) toc.open = false; });
   var t = document.getElementById("focus-toggle");
   if (t) t.addEventListener("change", function () { document.body.classList.toggle("focus-open", t.checked); });
@@ -1055,6 +1110,15 @@ function main() {
     if (got("sudo-spec-sha256") !== want("sudo-spec-sha256")) stale.push("spec.md");
     if (got("sudo-model-sha256") !== want("sudo-model-sha256")) stale.push("モデル（図）");
     if (stale.length) { console.log(`古い: ${stale.join(" と ")} が変わっています。作り直してください。`); process.exit(1); }
+    // 中身もそのまま比べる。Mermaid の読み込み方（CDN か埋め込みか）だけは比べない
+    const body = (h) => h.replace(/<!--sudo:mermaid-->[\s\S]*?<!--\/sudo:mermaid-->/, "").replace(/\r\n?/g, "\n");
+    if (body(html) !== body(fresh)) {
+      const gen = (h) => (h.match(/<meta name="generator" content="([^"]*)">/) || [])[1];
+      console.log(gen(html) !== gen(fresh)
+        ? "古い: HTML を作ったスクリプトの版が違います。作り直してください。"
+        : "古い: HTML が spec.md から作ったものと違います（手で直された可能性があります）。作り直してください。");
+      process.exit(1);
+    }
     console.log("最新: HTML は spec.md とモデルに追いついています。");
     return;
   }
@@ -1065,6 +1129,7 @@ function main() {
     mermaidInline = readFileSync(opts.inline, "utf8");
   }
   const html = build(specText, { root, specRel, mermaidInline });
+  for (const w of WARNINGS) console.warn(`注意: ${w}`);
   writeFileSync(out, html);
   console.log(`書き出しました: ${path.relative(process.cwd(), out)}`);
 }
