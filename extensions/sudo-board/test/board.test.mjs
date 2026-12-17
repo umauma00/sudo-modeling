@@ -867,6 +867,42 @@ test("仕様を出す: after a restart only the agent's 生成不可 is shown ag
     assert.deepEqual((await (await openBoard("restart-agent")).get()).specRequest.reasons, ["y"]);
 });
 
+test("the panel is told while the agent is at work, from turn events and from the board's own sends", async () => {
+    const board = await openBoard("busy");
+    const agentNow = async () => (await (await fetch(`${board.origin}/api/board?${board.query}`)).json()).agent;
+    session.emit("session.idle");
+    assert.deepEqual(await agentNow(), { busy: false, intent: "", since: null });
+
+    // The panel's event stream carries it from the start.
+    const control = new AbortController();
+    const stream = await fetch(`${board.origin}/events?${board.query}`, { signal: control.signal });
+    const reader = stream.body.getReader();
+    let seen = "";
+    const until = async (pattern) => {
+        while (!pattern.test(seen)) seen += new TextDecoder().decode((await reader.read()).value);
+    };
+    await until(/event: agent\ndata: \{"busy":false/);
+
+    session.emit("assistant.turn_start", { type: "assistant.turn_start", data: {} });
+    assert.equal((await agentNow()).busy, true);
+    await until(/event: agent\ndata: \{"busy":true/);
+    session.emit("assistant.intent", { type: "assistant.intent", data: { intent: "図を描き直しています" } });
+    const working = await agentNow();
+    assert.equal(working.intent, "図を描き直しています");
+    assert.equal(typeof working.since, "number");
+    session.emit("session.idle");
+    assert.deepEqual(await agentNow(), { busy: false, intent: "", since: null });
+    control.abort();
+
+    // A send from the board starts a turn even where the runtime reports none.
+    await board.update({ questions: [{ id: "Q1", text: "どこから？", options: ["画面", "チャット"] }] });
+    await board.post("/api/answer", { questionId: "Q1", choice: 0 });
+    await board.post("/api/submit", {});
+    assert.equal((await agentNow()).busy, true);
+    session.emit("session.idle");
+    assert.equal((await agentNow()).busy, false);
+});
+
 test("boards are kept per repository, separate per id, and survive a restart", async () => {
     const board = await openBoard("storage", "備品貸出管理");
     await board.update({ diagrams: [{ id: "S", kind: "S", mermaid: "flowchart TB\n  a --> b" }], assumptions: [{ id: "A1", text: "社員は画面から申請する" }] });

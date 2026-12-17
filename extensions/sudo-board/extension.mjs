@@ -998,6 +998,26 @@ setInterval(() => {
     for (const set of clients.values()) for (const res of set) res.write(": keep-alive\n\n");
 }, 20000).unref();
 
+// Whether the agent is working right now, for the panel's "考え中" bar. There is one agent
+// per session, so this is one value for every board. Comes from the session's turn events
+// where the runtime delivers them, and from our own sends where it does not; cleared when
+// the session goes idle. A turn that never reports its end is let go after a while, so the
+// bar never spins for good.
+const ACTIVITY_LIMIT_MS = 15 * 60 * 1000;
+let agentActivity = { busy: false, intent: "", since: null };
+let activityTimer = null;
+
+function setAgentActivity(next) {
+    const busy = Boolean(next.busy);
+    const value = { busy, intent: busy ? cleanText(next.intent ?? agentActivity.intent, 120) : "", since: busy ? agentActivity.since || Date.now() : null };
+    if (JSON.stringify(value) === JSON.stringify(agentActivity)) return;
+    agentActivity = value;
+    clearTimeout(activityTimer);
+    if (busy) activityTimer = setTimeout(() => setAgentActivity({ busy: false }), ACTIVITY_LIMIT_MS);
+    activityTimer?.unref?.();
+    for (const boardId of clients.keys()) broadcast(boardId, "agent", agentActivity);
+}
+
 function setStatus(boardId, status) {
     const value = { state: "idle", message: "", ...status, at: Date.now() };
     statuses.set(boardId, value);
@@ -1105,11 +1125,12 @@ async function handleRequest(req, res) {
         res.write("retry: 1500\n\n");
         res.write(`event: board\ndata: ${JSON.stringify(publicBoard(board))}\n\n`);
         res.write(`event: status\ndata: ${JSON.stringify(statuses.get(boardId) || { state: "idle", message: "" })}\n\n`);
+        res.write(`event: agent\ndata: ${JSON.stringify(agentActivity)}\n\n`);
         return;
     }
 
     if (req.method === "GET" && url.pathname === "/api/board") {
-        sendJson(res, 200, { board: publicBoard(board), status: statuses.get(boardId) || { state: "idle", message: "" } });
+        sendJson(res, 200, { board: publicBoard(board), status: statuses.get(boardId) || { state: "idle", message: "" }, agent: agentActivity });
         return;
     }
 
@@ -1270,6 +1291,7 @@ async function sendToAgent(board, prompt, displayPrompt) {
     try {
         try {
             await session.send({ prompt, displayPrompt, mode: "enqueue" });
+            setAgentActivity({ busy: true });
         } catch (error) {
             // Older SDK builds accept only { prompt }. Do not try again when the first attempt
             // may have gone through after all (a timeout, a dropped connection): the agent
@@ -1278,6 +1300,7 @@ async function sendToAgent(board, prompt, displayPrompt) {
             if (/\btimed? ?out\b|\btimeout\b|ETIMEDOUT|AbortError|\baborted\b|\bnetwork\b|socket hang up|\bconnection (closed|reset)\b|ECONN|EPIPE/i.test(text)) throw error;
             log(`session.send with options failed (${error.message}); retrying with prompt only.`, "warning");
             await session.send({ prompt });
+            setAgentActivity({ busy: true });
         }
         return { ok: true };
     } catch (error) {
@@ -1699,7 +1722,16 @@ const sudoBoard = createCanvas({
 
 await loadInstances();
 session = await joinSession({ canvases: [sudoBoard] });
+// The agent's turns, as the session reports them. An event this runtime does not send
+// simply never arrives; the sends above and session.idle still drive the bar.
+const eventData = (event) => (event && typeof event === "object" && event.data && typeof event.data === "object" ? event.data : event || {});
+session.on?.("assistant.turn_start", () => setAgentActivity({ busy: true }));
+session.on?.("assistant.intent", (event) => {
+    const intent = eventData(event).intent;
+    if (typeof intent === "string") setAgentActivity({ busy: true, intent });
+});
 session.on?.("session.idle", () => {
+    setAgentActivity({ busy: false });
     for (const [boardId, status] of statuses) {
         if (status.state === "waiting" || status.state === "sending") setStatus(boardId, { state: "idle", message: "" });
     }

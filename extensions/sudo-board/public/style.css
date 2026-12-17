@@ -147,6 +147,47 @@ button, input, textarea { font: inherit; color: inherit; }
 
 .sb-count[data-tone="pencil"] { color: var(--pencil); font-weight: 600; }
 
+/* ---------- The agent at work ---------- */
+
+.sb-busy { padding: 0 16px 6px; }
+
+.sb-busy-bar {
+  position: relative;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--action-wash);
+}
+
+.sb-busy-bar::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -40%;
+  width: 40%;
+  border-radius: 2px;
+  background: var(--action);
+  animation: sb-busy-slide 1.4s ease-in-out infinite;
+}
+
+@keyframes sb-busy-slide {
+  from { left: -40%; }
+  to { left: 100%; }
+}
+
+/* Without motion, a steady bar still says "working". */
+@media (prefers-reduced-motion: reduce) {
+  .sb-busy-bar::after { left: 0; width: 100%; opacity: 0.5; animation: none; }
+}
+
+.sb-busy-text {
+  margin-top: 4px;
+  color: var(--action);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
 /* ---------- Tabs ---------- */
 
 .sb-tabs {

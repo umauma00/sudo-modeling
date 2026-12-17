@@ -35,10 +35,14 @@
     status: document.getElementById("status"),
     send: document.getElementById("send"),
     specRequest: document.getElementById("spec-request"),
+    busy: document.getElementById("busy"),
+    busyText: document.getElementById("busy-text"),
   };
 
   let board = null;
   let serverStatus = { state: "idle", message: "" };
+  let agent = { busy: false, intent: "", since: null };
+  let busyTicker = null;
   let localMessage = null;
   let activeTab = "S";
   let lastStage = null;
@@ -998,6 +1002,23 @@
     el.status.dataset.state = shown.state || "idle";
   }
 
+  // ---------- The agent at work ----------
+
+  function renderBusy() {
+    const busy = Boolean(agent.busy);
+    el.busy.hidden = !busy;
+    el.main.setAttribute("aria-busy", String(busy));
+    if (!busy) {
+      clearInterval(busyTicker);
+      busyTicker = null;
+      return;
+    }
+    const seconds = agent.since ? Math.max(0, Math.floor((Date.now() - agent.since) / 1000)) : 0;
+    const elapsed = seconds >= 60 ? `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒` : `${seconds} 秒`;
+    el.busyText.textContent = `${agent.intent ? `エージェント: ${agent.intent}` : "エージェントが考えています…"}（${elapsed}）`;
+    busyTicker ??= setInterval(renderBusy, 1000);
+  }
+
   function showLocal(message, state = "idle") {
     localMessage = message ? { message, state } : null;
     renderSend();
@@ -1178,6 +1199,10 @@
     source.addEventListener("status", (event) => {
       serverStatus = JSON.parse(event.data);
       renderSend();
+    });
+    source.addEventListener("agent", (event) => {
+      agent = JSON.parse(event.data);
+      renderBusy();
     });
     source.onerror = () => {
       failures += 1;
