@@ -21,8 +21,9 @@ docs/model/<slug>/
 .github/specs/
 ├── <JIRA ID>/spec.md        ストック  実装に渡す、文字だけの仕様（確定のたびにモデルから作り直す）
 ├── <JIRA ID>/spec.html      ストック  人がレビューするための表示（spec.md を書き換えるたびにスクリプトで作り直す）
-├── NO-JIRA/<名前>.spec.md             JIRA のチケットがない場合の仕様
-└── NO-JIRA/<名前>.spec.html           その表示
+├── <JIRA ID>/testcases.md   ストック  受入テストケース（人が読む。頼まれたときだけ）
+├── <JIRA ID>/testcases.csv  ストック  同じ内容の、Zephyr に取り込む CSV
+└── NO-JIRA/<名前>.spec.md             JIRA のチケットがない場合の仕様（表示は <名前>.spec.html、テストケースは <名前>.testcases.md / .csv）
 ```
 
 - ストックは、ループのたびに現状に合わせて書き換える。古い内容を残さない。

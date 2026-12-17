@@ -2,7 +2,7 @@
 
 - 調査日: 2026-12-17
 - 起点: リポジトリのルート
-- 読んだ範囲: `README.md`、`package.json`、`db/migrations/`、`src/reservations/`、`src/notify/`、`src/legacy/`、`src/server.js`、`test/`（13 ファイル）
+- 読んだ範囲: `README.md`、`package.json`、`db/migrations/`、`src/reservations/`、`src/notify/`、`src/legacy/`、`src/server.js`、`test/`（合わせて 12 ファイル）
 - 読んでいない範囲: `src/rooms/` は一覧の取得だけなので、名前だけ見た。`config/default.json` は、つながり先の名前を知るためだけに見た（中身は書き写していない）
 
 ## いまの仕組み
