@@ -191,6 +191,8 @@ function emptyBoard(boardId, title) {
         decisions: [],
         glossary: [],
         spec: null,
+        // A request, from the board's button, for a spec before the modeling is done.
+        specRequest: null,
         updatedAt: null,
     };
 }
@@ -219,6 +221,9 @@ async function readBoard(boardId, title) {
     }
     if (!board.stage || typeof board.stage !== "object") board.stage = { current: "S", note: "" };
     if (!board.spec || typeof board.spec !== "object" || typeof board.spec.text !== "string") board.spec = null;
+    if (!board.specRequest || typeof board.specRequest !== "object") board.specRequest = null;
+    // A request still marked as under way belongs to a session that has ended.
+    if (board.specRequest?.state === "requested") board.specRequest = null;
     board.diagramSeq = Math.max(Number(board.diagramSeq) || 0, ...board.diagrams.map((d) => Number(d.rev) || 0));
     for (const question of board.questions) {
         if (typeof question.sentKey !== "string") question.sentKey = question.unsent ? "" : answerKey(question.answer);
@@ -366,6 +371,61 @@ function counts(board) {
         // The person has spoken; the agent has yet to work it into the model.
         waiting: assumptions.rejected + questions.answered,
     };
+}
+
+// ---------- A spec part way through ----------
+//
+// The board's "仕様を出す" button asks for a spec before the modeling is done. The board
+// first makes a plain check of its own; only a board that passes it reaches the agent,
+// which then judges the content itself (handoff.md, "7. 途中で出力を頼まれたとき").
+// Either can answer "生成不可", with reasons, and the board shows that on the spec tab.
+
+// More unconfirmed than confirmed is too much left open to hand anything over.
+// Confirmed means a person said so: assumptions marked 合っている, and decisions.
+function specReadiness(board) {
+    const c = counts(board);
+    const drawn = (kind) => board.diagrams.some((d) => d.kind === kind && !d.asIs);
+    const reasons = [];
+    if (!drawn("S")) reasons.push("作る範囲（S システム関連図）が、まだ描かれていません。");
+    if (!drawn("U")) reasons.push("誰がどんな操作をするか（U ユースケース図）が、まだ描かれていません。");
+    const checked = c.assumptions.confirmed + c.decisions.confirmed;
+    if (checked === 0) reasons.push("人が確かめた仮定や決定が、まだ 1 つもありません。");
+    else if (c.open > checked) reasons.push(`保留が多すぎます。未確認が ${c.open} 件あり、確かめたもの（${checked} 件）より多く残っています。`);
+    return { ok: reasons.length === 0, reasons, open: c.open, checked, waiting: c.waiting };
+}
+
+// The same JIRA ID rule as handoff.md: a project key, a hyphen, a number. Or NO-JIRA.
+function cleanJira(value) {
+    const id = String(value ?? "").normalize("NFKC").trim().toUpperCase();
+    if (id === "NO-JIRA") return id;
+    return /^[A-Z][A-Z0-9_]*-\d+$/.test(id) && id.length <= 40 ? id : null;
+}
+
+// Where the spec for that ID goes. A spec this board already shows keeps its own file.
+function specPathFor(board, jira) {
+    const current = board.spec?.path;
+    if (current && current.startsWith(`.github/specs/${jira}/`)) return current;
+    return jira === "NO-JIRA" ? `.github/specs/NO-JIRA/${board.boardId}.spec.md` : `.github/specs/${jira}/spec.md`;
+}
+
+function applySpecRequest(board, raw, warnings) {
+    if (raw === undefined) return false;
+    if (raw === null) {
+        if (!board.specRequest) return false;
+        board.specRequest = null;
+        return true;
+    }
+    if (typeof raw !== "object" || Array.isArray(raw) || raw.result !== "unavailable") {
+        warnings.push('specRequest は { result: "unavailable", reasons: [...] } の形で渡します（仕様を出せたときは spec: { path } を送れば足ります）。');
+        return false;
+    }
+    const reasons = (Array.isArray(raw.reasons) ? raw.reasons : [])
+        .map((reason) => cleanText(reason, 300))
+        .filter(Boolean)
+        .slice(0, 5);
+    if (!reasons.length) warnings.push("specRequest.reasons が空です。何が足りないか、何が決まれば出せるかを 1 件 1 文で入れてください。");
+    board.specRequest = { state: "unavailable", by: "agent", reasons, at: now() };
+    return true;
 }
 
 function publicSpec(spec) {
@@ -1105,6 +1165,12 @@ async function handleRequest(req, res) {
         return sendJson(res, result.ok ? 200 : result.status || 409, result);
     }
 
+    if (req.method === "POST" && url.pathname === "/api/request-spec") {
+        const body = await readBody(req);
+        const result = await requestSpec(board, body.jira);
+        return sendJson(res, result.ok ? 200 : 409, result);
+    }
+
     if (req.method === "POST" && url.pathname === "/api/submit") {
         const body = await readBody(req);
         const result = await submitToAgent(board, { comment: cleanText(body.comment, LIMITS.text), context: cleanText(body.context, 120) });
@@ -1136,8 +1202,8 @@ port = await new Promise((resolve, reject) => {
 
 const STATUS_LABEL = { ...VERDICT_LABEL, hypothesis: "判定を取り消した（まだ分からない）" };
 
-function buildPrompt(board, pending, comment, context) {
-    const lines = [`sudoボード「${board.title}」（boardId: ${board.boardId}）で、ユーザーが回答しました。`, ""];
+function answerLines(pending) {
+    const lines = [];
     if (pending.answers.length) {
         lines.push("## 質問への回答");
         for (const a of pending.answers) lines.push(`- [${a.id}] ${a.text}${a.ref ? `（対象の図: ${a.ref}）` : ""} → ${a.answer ? `「${a.answer}」` : "回答を取り消した"}`);
@@ -1150,6 +1216,11 @@ function buildPrompt(board, pending, comment, context) {
         }
         lines.push("");
     }
+    return lines;
+}
+
+function buildPrompt(board, pending, comment, context) {
+    const lines = [`sudoボード「${board.title}」（boardId: ${board.boardId}）で、ユーザーが回答しました。`, "", ...answerLines(pending)];
     if (comment) {
         lines.push(`## 補足・指摘${context ? `（表示中: ${context}）` : ""}`, comment, "");
     }
@@ -1162,6 +1233,31 @@ function buildPrompt(board, pending, comment, context) {
         "チャットには、変わった点と次に見てほしい箇所だけを短く書いてください。",
     );
     return lines.join("\n");
+}
+
+function buildSpecRequestPrompt(board, pending, { jira, path, readiness }) {
+    const carried = pending.answers.length + pending.assumptions.length;
+    const steps = [];
+    if (carried || readiness.waiting) {
+        steps.push("上の回答と、ボードで反映待ちになっているもの（「違う」とされた仮定、閉じていない回答済みの質問）を、先にいつもの手順でモデルに反映する（決定に記録し、図を直し、質問を閉じる）。新しい質問は出さない。");
+    }
+    steps.push(
+        "仕様を生成できるかを、handoff.md の「7. 途中で出力を頼まれたとき」の基準で判定する。ボードの機械的な確認は通っているが、中身のつじつまはまだ誰も見ていない。",
+        "生成できないときは、仕様のファイルを書かない。update_board で specRequest: { result: \"unavailable\", reasons: [...] } を送る。reasons には、足りないものと、何が決まれば出せるかを、1 件 1 文で 3 件まで書く。チャットにも「仕様は生成不可」と、その理由を短く書いて、そこで止まる。",
+        `生成できるときは、handoff.md の 1、3、4 のとおりに下書きを書き、${path} に保存する（すでにファイルがあるときは、handoff.md の 2 の 4 を守る）。未確認のものは、すべて「10. 未確定事項と仮定」に載せる。update_board で spec: { path: "${path}" } を送る（text は送らない）。stage は変えない。確定にはしない。`,
+        "チャットには、保存先と、「10. 未確定事項と仮定」の振り分け（実装の前に確かめるもの、仮定のまま渡すもの）の件数だけを短く書く。",
+    );
+    return [
+        `sudoボード「${board.title}」（boardId: ${board.boardId}）で、ユーザーが「仕様を出す」を押しました。モデリングの途中で、いまの内容から引き渡し仕様の下書きを出す依頼です。`,
+        "",
+        `- JIRA ID: ${jira}（ユーザーがボードで入力した値です。聞き直さないでください）`,
+        `- 保存先: ${path}`,
+        `- ボードの集計: 未確認 ${readiness.open} 件、確かめたもの ${readiness.checked} 件、反映待ち ${readiness.waiting} 件`,
+        "",
+        ...answerLines(pending),
+        "sudo-modeling スキルの handoff.md の手順で進めてください。順番を守り、「止まる」に当たったら、その先には進まないでください。",
+        ...steps.map((step, index) => `${index + 1}. ${step}`),
+    ].join("\n");
 }
 
 // Only one thing goes to the agent at a time per board; a second click waits its turn.
@@ -1189,22 +1285,18 @@ async function sendToAgent(board, prompt, displayPrompt) {
     }
 }
 
-async function submitToAgent(board, { comment, context }) {
-    if (!session) return { ok: false, message: "Copilot セッションの準備ができていません。少し待ってからもう一度送ってください。" };
-    if (sendingBoards.has(board.boardId)) return { ok: false, message: "送信中です。終わってから、もう一度送ってください。" };
+// Sends a prompt that carries whatever the person has answered on the board and not yet
+// sent, and marks exactly that as sent once it has gone. Anything a person changes while
+// the send is under way is not part of it and stays unsent.
+async function sendWithAnswers(board, makePrompt, displayPrompt) {
     const pending = pendingUserInput(board);
-    const total = pending.answers.length + pending.assumptions.length + (comment ? 1 : 0);
-    if (!total) return { ok: false, message: "送る内容がありません。質問に答えるか、補足を書いてください。" };
-
-    // Exactly what goes into this prompt. Anything a person changes while the send is
-    // under way is not part of it and stays unsent.
     const sentAnswers = new Map(board.questions.filter((q) => q.unsent).map((q) => [q.id, answerKey(q.answer)]));
     const sentVerdicts = new Map(board.assumptions.filter((a) => a.unsent).map((a) => [a.id, verdictKey(a)]));
 
     sendingBoards.add(board.boardId);
     let sent;
     try {
-        sent = await sendToAgent(board, buildPrompt(board, pending, comment, context), `sudoボードから回答を送信（${total} 件）`);
+        sent = await sendToAgent(board, makePrompt(pending), displayPrompt);
     } finally {
         sendingBoards.delete(board.boardId);
     }
@@ -1220,9 +1312,56 @@ async function submitToAgent(board, { comment, context }) {
         assumption.sentKey = sentVerdicts.get(assumption.id);
         markAssumption(assumption);
     }
+    return { ok: true, carried: sentAnswers.size + sentVerdicts.size };
+}
+
+async function submitToAgent(board, { comment, context }) {
+    if (!session) return { ok: false, message: "Copilot セッションの準備ができていません。少し待ってからもう一度送ってください。" };
+    if (sendingBoards.has(board.boardId)) return { ok: false, message: "送信中です。終わってから、もう一度送ってください。" };
+    const pending = pendingUserInput(board);
+    const total = pending.answers.length + pending.assumptions.length + (comment ? 1 : 0);
+    if (!total) return { ok: false, message: "送る内容がありません。質問に答えるか、補足を書いてください。" };
+
+    const sent = await sendWithAnswers(board, (now) => buildPrompt(board, now, comment, context), `sudoボードから回答を送信（${total} 件）`);
+    if (!sent.ok) return sent;
     touch(board);
     setStatus(board.boardId, { state: "waiting", message: "送信しました。エージェントが図を更新します。" });
     return { ok: true, sent: total };
+}
+
+// The board's "仕様を出す". Answers "生成不可" itself when the board plainly is not ready;
+// otherwise asks the agent, which judges the content and answers with a spec or with
+// "生成不可" of its own.
+async function requestSpec(board, rawJira) {
+    if (!session) return { ok: false, message: "Copilot セッションの準備ができていません。少し待ってからもう一度押してください。" };
+    if (sendingBoards.has(board.boardId)) return { ok: false, message: "送信中です。終わってから、もう一度押してください。" };
+    if (board.spec?.status === "confirmed") return { ok: false, message: "仕様は確定しています。変えるときは、チャットで頼んでください。" };
+    if (board.specRequest?.state === "requested") return { ok: false, message: "仕様の出力を依頼したところです。エージェントの答えを待ってください。" };
+    const jira = cleanJira(rawJira);
+    if (!jira) return { ok: false, message: "JIRA ID は ABC-123 の形で入れてください。チケットがなければ NO-JIRA と入れてください。" };
+
+    const readiness = specReadiness(board);
+    if (!readiness.ok) {
+        board.specRequest = { state: "unavailable", by: "board", reasons: readiness.reasons, at: now() };
+        touch(board);
+        return { ok: true, result: "unavailable", reasons: readiness.reasons };
+    }
+
+    const path = specPathFor(board, jira);
+    const before = board.specRequest;
+    const request = { state: "requested", by: "board", jira, path, reasons: [], at: now() };
+    board.specRequest = request;
+    touch(board);
+    const sent = await sendWithAnswers(board, (pending) => buildSpecRequestPrompt(board, pending, { jira, path, readiness }), "sudoボードから仕様の出力を依頼");
+    if (!sent.ok) {
+        // Undo our own change only: the agent may have answered something meanwhile.
+        if (board.specRequest === request) board.specRequest = before;
+        touch(board);
+        return sent;
+    }
+    touch(board);
+    setStatus(board.boardId, { state: "waiting", message: "仕様の出力を依頼しました。エージェントが、出せるかを判定します。" });
+    return { ok: true, result: "requested", path };
 }
 
 function buildApprovalPrompt(board, open, waiting, headerLines) {
@@ -1440,6 +1579,15 @@ const sudoBoard = createCanvas({
                             rev: { type: "integer", description: "確定する版。ユーザーが読んだ版（get_board の spec.rev）を指定する。いまの版と違えば確定されない。" },
                         },
                     },
+                    specRequest: {
+                        type: "object",
+                        description:
+                            "ボードの「仕様を出す」（途中での出力）への答え。仕様を生成できないと判定したときだけ、{ result: \"unavailable\", reasons } を送る。ボードの「仕様」タブに「生成不可」と理由が出る。仕様を出せたときは、これを送らず spec: { path } を送る（依頼は自動で片付く）。null で表示を消す。",
+                        properties: {
+                            result: { type: "string", enum: ["unavailable"] },
+                            reasons: { type: "array", items: { type: "string" }, description: "足りないものと、何が決まれば出せるか。1 件 1 文で 3 件まで。" },
+                        },
+                    },
                     remove: {
                         type: "object",
                         description: "削除する項目の id。",
@@ -1458,8 +1606,14 @@ const sudoBoard = createCanvas({
                 const board = await loadBoard(boardId);
                 const result = applyUpdate(board, input);
                 const spec = await applySpec(board, input.spec, result.warnings);
+                let requestChanged = applySpecRequest(board, input.specRequest, result.warnings);
+                // A spec on the board answers the request for one.
+                if (input.specRequest === undefined && input.spec && board.spec && board.specRequest) {
+                    board.specRequest = null;
+                    requestChanged = true;
+                }
                 let render = null;
-                if (result.changed || spec.changed) {
+                if (result.changed || spec.changed || requestChanged) {
                     const watching = (clients.get(boardId)?.size || 0) > 0;
                     const waits = watching ? result.changedDiagrams.map((diagram) => waitForRender(boardId, diagram)) : [];
                     touch(board);
@@ -1476,6 +1630,7 @@ const sudoBoard = createCanvas({
                     render,
                     renderNote: render ? undefined : "パネルが開いていないか、図の変更がないため描画結果は未確認。get_board の diagrams[].render で確認できる。",
                     spec: specSummary(board, spec.headerLines),
+                    specRequest: board.specRequest,
                     pendingUserInput: pendingUserInput(board),
                     warnings: [...new Set(result.warnings)].slice(0, 20),
                 };
@@ -1528,5 +1683,13 @@ session = await joinSession({ canvases: [sudoBoard] });
 session.on?.("session.idle", () => {
     for (const [boardId, status] of statuses) {
         if (status.state === "waiting" || status.state === "sending") setStatus(boardId, { state: "idle", message: "" });
+    }
+    // The agent has finished its turn without answering a request for a spec: let the
+    // person press the button again instead of waiting for good.
+    for (const board of boards.values()) {
+        if (board.specRequest?.state === "requested" && !sendingBoards.has(board.boardId)) {
+            board.specRequest = null;
+            touch(board);
+        }
     }
 });

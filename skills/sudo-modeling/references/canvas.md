@@ -52,6 +52,7 @@ canvas `sudo-board` を、次の入力で開く。
 | `decisions[]` | `{ id, text, confidence, by, ref }`。`confidence` は `confirmed` / `hypothesis` / `unverified`。`by` は誰が決めた・確かめたか（分からなければ推測せず「ボードの回答」）。`confirmed` でない決定は、ボードの「未確認」に数えられる。仮置きの決定が確かめられたら、同じ `id` で `confidence` を上げるか、置き換えた古い決定を `remove` する |
 | `glossary[]` | `{ term, en, definition, status }`。`status` は `agreed` / `candidate`。**渡すと用語集全体を置き換える**ので、毎回すべての用語を送る |
 | `spec` | `{ path, status, rev, text }`。実装に渡す文字だけの仕様。`path` は仕様のファイルの場所（例: `.github/specs/ABC-123/spec.md`）で、ボードはそのファイルを読んで表示する。`status` と `rev` は、チャットで確定されたときにだけ使う。`text` は通常送らない。使い方は下の「引き渡し仕様をボードに出す」 |
+| `specRequest` | `{ result: "unavailable", reasons[] }`。ボードの「仕様を出す」（途中での出力）に、生成不可と答えるときだけ送る。ボードの「仕様」タブに「生成不可」と理由が出る。出せたときは送らず、`spec: { path }` を送れば依頼は片付く。`null` で表示を消す。使い方は `handoff.md` の「7. 途中で出力を頼まれたとき」 |
 | `remove` | `{ diagrams[], assumptions[], questions[], decisions[] }`。削除する `id` |
 
 ID の付け方（一度付けた ID を別の内容に使い回さない）:
@@ -124,6 +125,7 @@ sudoボード「備品貸出管理」（boardId: equipment-lending）で、ユ�
 - **本文が変わる呼び出しでは、確定にできない。** `status: "confirmed"` を一緒に送っても無視される。新しい本文は、人が読むまで下書きである。
 - 人がチャットで確定と明言したときは、`spec: { status: "confirmed", rev: <人が読んだ rev> }` を送る。続きは `handoff.md` の「5. 確定する」にある。**人が確定と明言していないのに送らない。**
 - 仕様を取り下げるときは、`spec: null` を送る。
+- 人は、モデリングの途中でも、ボードの「仕様を出す」で仕様の下書きを頼める。ボードは JIRA ID を入力してもらい、図や確認の数が足りなければ、その場で「生成不可」と表示する。足りていれば、依頼（JIRA ID、保存先、まだ送っていなかった回答）がチャットに届く。届いたら `handoff.md` の「7. 途中で出力を頼まれたとき」の手順で進め、下書きを出すか、`specRequest: { result: "unavailable", reasons }` で生成不可を返す。返さずにターンを終えると、ボードは依頼を取り下げ、人はもう一度押せるようになる。
 
 人が「この仕様で確定する」を押すと、ボードはまずファイルを読み直す。表示していた本文と違っていれば、確定を受け付けず、いまのファイルの内容を表示し直す。同じなら、`status` を `confirmed` にし、本文の冒頭にある「状態」と「承認」の 2 行を書き換えて、次の内容をチャットに届ける。未送信の回答やコメントが残っているあいだは、確定できない。
 
