@@ -222,8 +222,10 @@ async function readBoard(boardId, title) {
     if (!board.stage || typeof board.stage !== "object") board.stage = { current: "S", note: "" };
     if (!board.spec || typeof board.spec !== "object" || typeof board.spec.text !== "string") board.spec = null;
     if (!board.specRequest || typeof board.specRequest !== "object") board.specRequest = null;
-    // A request still marked as under way belongs to a session that has ended.
-    if (board.specRequest?.state === "requested") board.specRequest = null;
+    // A request still marked as under way belongs to a session that has ended, and the
+    // board's own "生成不可" was about the board as it stood then. Only the agent's answer,
+    // which judged the content, is worth showing again.
+    if (board.specRequest && board.specRequest.by !== "agent") board.specRequest = null;
     board.diagramSeq = Math.max(Number(board.diagramSeq) || 0, ...board.diagrams.map((d) => Number(d.rev) || 0));
     for (const question of board.questions) {
         if (typeof question.sentKey !== "string") question.sentKey = question.unsent ? "" : answerKey(question.answer);
@@ -1329,6 +1331,8 @@ async function submitToAgent(board, { comment, context }) {
     return { ok: true, sent: total };
 }
 
+const SPEC_REQUEST_PATIENCE_MS = 10 * 60 * 1000;
+
 // The board's "仕様を出す". Answers "生成不可" itself when the board plainly is not ready;
 // otherwise asks the agent, which judges the content and answers with a spec or with
 // "生成不可" of its own.
@@ -1336,7 +1340,10 @@ async function requestSpec(board, rawJira) {
     if (!session) return { ok: false, message: "Copilot セッションの準備ができていません。少し待ってからもう一度押してください。" };
     if (sendingBoards.has(board.boardId)) return { ok: false, message: "送信中です。終わってから、もう一度押してください。" };
     if (board.spec?.status === "confirmed") return { ok: false, message: "仕様は確定しています。変えるときは、チャットで頼んでください。" };
-    if (board.specRequest?.state === "requested") return { ok: false, message: "仕様の出力を依頼したところです。エージェントの答えを待ってください。" };
+    // A request the agent has left alone for long is let go, so that the button never
+    // stays dead for good.
+    const pendingFor = board.specRequest?.state === "requested" ? Date.now() - Date.parse(board.specRequest.at) : null;
+    if (pendingFor !== null && pendingFor < SPEC_REQUEST_PATIENCE_MS) return { ok: false, message: "仕様の出力を依頼したところです。エージェントの答えを待ってください。" };
     const jira = cleanJira(rawJira);
     if (!jira) return { ok: false, message: "JIRA ID は ABC-123 の形で入れてください。チケットがなければ NO-JIRA と入れてください。" };
 
@@ -1474,6 +1481,7 @@ const sudoBoard = createCanvas({
             inputSchema: { type: "object", properties: {}, additionalProperties: false },
             handler: async (ctx) => {
                 const board = await loadBoard(boardIdFor(ctx.instanceId));
+                if (board.specRequest?.state === "requested") board.specRequest.seen = true;
                 return { ...publicBoard(board), pendingUserInput: pendingUserInput(board) };
             },
         },
@@ -1607,10 +1615,21 @@ const sudoBoard = createCanvas({
                 const result = applyUpdate(board, input);
                 const spec = await applySpec(board, input.spec, result.warnings);
                 let requestChanged = applySpecRequest(board, input.specRequest, result.warnings);
-                // A spec on the board answers the request for one.
-                if (input.specRequest === undefined && input.spec && board.spec && board.specRequest) {
-                    board.specRequest = null;
-                    requestChanged = true;
+                const request = board.specRequest;
+                if (input.specRequest === undefined && request) {
+                    // A spec the board could read and show answers the request for one. A path
+                    // it could not read does not: the request stays, and the agent sees why.
+                    const answered = spec.changed && Boolean(board.spec);
+                    // The board's own "生成不可" was about the board as it was; once the agent
+                    // has changed it, the reasons may no longer hold.
+                    const stale = request.by === "board" && request.state === "unavailable" && result.changed;
+                    if (answered || stale) {
+                        board.specRequest = null;
+                        requestChanged = true;
+                    } else if (request.state === "requested") {
+                        // The agent is working on the board, so it has picked up the request.
+                        request.seen = true;
+                    }
                 }
                 let render = null;
                 if (result.changed || spec.changed || requestChanged) {
@@ -1684,10 +1703,11 @@ session.on?.("session.idle", () => {
     for (const [boardId, status] of statuses) {
         if (status.state === "waiting" || status.state === "sending") setStatus(boardId, { state: "idle", message: "" });
     }
-    // The agent has finished its turn without answering a request for a spec: let the
-    // person press the button again instead of waiting for good.
+    // The agent has finished a turn in which it worked on the board but did not answer a
+    // request for a spec: let the person press the button again. A request the agent has
+    // not touched yet may still be waiting in the queue behind an earlier turn, so it stays.
     for (const board of boards.values()) {
-        if (board.specRequest?.state === "requested" && !sendingBoards.has(board.boardId)) {
+        if (board.specRequest?.state === "requested" && board.specRequest.seen && !sendingBoards.has(board.boardId)) {
             board.specRequest = null;
             touch(board);
         }

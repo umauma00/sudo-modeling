@@ -793,6 +793,11 @@ test("仕様を出す: a request the agent leaves unanswered is let go when its 
         decisions: [{ id: "K1", text: "画面から申請する", confidence: "confirmed" }],
     });
     await board.post("/api/request-spec", { jira: "ABC-9" });
+    // The end of an earlier turn, while the request still waits in the queue: it stays.
+    session.emit("session.idle");
+    const raw = await (await fetch(`${board.origin}/api/board?${board.query}`)).json();
+    assert.equal(raw.board.specRequest.state, "requested");
+    // The agent reads the board (so it has the request) and ends its turn without answering.
     assert.equal((await board.get()).specRequest.state, "requested");
     session.emit("session.idle");
     assert.equal((await board.get()).specRequest, null);
@@ -803,6 +808,63 @@ test("仕様を出す: a request the agent leaves unanswered is let go when its 
     const res = await board.post("/api/request-spec", { jira: "ABC-9" });
     assert.equal(res.status, 409);
     assert.match((await res.json()).message, /確定しています/);
+});
+
+test("仕様を出す: a path the board cannot read does not answer the request; the board's own 生成不可 goes stale once the board changes", async () => {
+    const board = await openBoard("mid-spec-edge");
+    await board.update({ diagrams: [{ id: "S", kind: "S", mermaid: "flowchart TB\n  a --> b" }] });
+    await board.post("/api/request-spec", { jira: "ABC-5" });
+    assert.equal((await board.get()).specRequest.by, "board");
+    await board.update({ diagrams: [{ id: "U", kind: "U", mermaid: "flowchart LR\n  a --> b" }], decisions: [{ id: "K1", text: "x", confidence: "confirmed" }] });
+    assert.equal((await board.get()).specRequest, null, "the reasons were about the board as it was");
+
+    await board.post("/api/request-spec", { jira: "ABC-5" });
+    const result = await board.update({ spec: { path: ".github/specs/ABC-5/spec.md" } });
+    assert.match(result.warnings.join("\n"), /仕様のファイルを読めませんでした/);
+    assert.equal(result.specRequest.state, "requested", "nothing was shown, so nothing was answered");
+});
+
+test("仕様を出す: a send that fails is undone; a second press while sending is refused", async () => {
+    const board = await openBoard("mid-spec-fail");
+    await board.update({
+        diagrams: [
+            { id: "S", kind: "S", mermaid: "flowchart TB\n  a --> b" },
+            { id: "U", kind: "U", mermaid: "flowchart LR\n  a --> b" },
+        ],
+        assumptions: [{ id: "A1", ref: "S", text: "画面から申請する" }],
+        decisions: [{ id: "K1", text: "x", confidence: "confirmed" }],
+    });
+    await board.post("/api/assumption", { id: "A1", status: "confirmed" });
+    session.failWith = "offline";
+    try {
+        const res = await board.post("/api/request-spec", { jira: "ABC-6" });
+        assert.equal(res.status, 409);
+        const state = await board.get();
+        assert.equal(state.specRequest, null);
+        assert.deepEqual(state.pendingUserInput.assumptions.map((a) => a.id), ["A1"], "what did not go stays unsent");
+    } finally {
+        session.failWith = null;
+    }
+    session.delayMs = 120;
+    try {
+        const first = board.post("/api/request-spec", { jira: "ABC-6" });
+        await sleep(30);
+        assert.equal((await board.post("/api/request-spec", { jira: "ABC-6" })).status, 409);
+        assert.equal((await first).status, 200);
+    } finally {
+        session.delayMs = 0;
+    }
+});
+
+test("仕様を出す: after a restart only the agent's 生成不可 is shown again", async () => {
+    const dir = await boardsDir();
+    const saved = (id, specRequest) => writeFile(join(dir, `${id}.json`), JSON.stringify({ boardId: id, title: id, specRequest }), "utf8");
+    await saved("restart-requested", { state: "requested", by: "board", jira: "ABC-1", at: new Date().toISOString() });
+    await saved("restart-board", { state: "unavailable", by: "board", reasons: ["x"], at: new Date().toISOString() });
+    await saved("restart-agent", { state: "unavailable", by: "agent", reasons: ["y"], at: new Date().toISOString() });
+    assert.equal((await (await openBoard("restart-requested")).get()).specRequest, null);
+    assert.equal((await (await openBoard("restart-board")).get()).specRequest, null);
+    assert.deepEqual((await (await openBoard("restart-agent")).get()).specRequest.reasons, ["y"]);
 });
 
 test("boards are kept per repository, separate per id, and survive a restart", async () => {
