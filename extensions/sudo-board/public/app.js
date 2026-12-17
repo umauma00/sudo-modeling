@@ -34,16 +34,24 @@
     comment: document.getElementById("comment"),
     status: document.getElementById("status"),
     send: document.getElementById("send"),
+    specRequest: document.getElementById("spec-request"),
+    busy: document.getElementById("busy"),
+    busyText: document.getElementById("busy-text"),
+    busyTime: document.getElementById("busy-time"),
   };
 
   let board = null;
   let serverStatus = { state: "idle", message: "" };
+  let agent = { busy: false, intent: "", since: null };
+  let busyTicker = null;
   let localMessage = null;
   let activeTab = "S";
   let lastStage = null;
   let sending = false;
   let confirmingSpec = false;
   let approvingSpec = false;
+  let requestingSpec = false;
+  let jiraValue = null; // what the person typed into the JIRA ID field, once they have typed
   let theme = currentTheme();
   let mermaidTheme = null;
   let renderChain = Promise.resolve();
@@ -759,6 +767,107 @@
     );
   }
 
+  // ---------- A spec part way through ("仕様を出す") ----------
+
+  function jiraFromPath(path) {
+    return /^\.github\/specs\/([^/]+)\//.exec(path || "")?.[1] || "";
+  }
+
+  function clock(iso) {
+    const date = new Date(iso);
+    return Number.isNaN(date.getTime()) ? "" : date.toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
+  }
+
+  async function requestSpec() {
+    if (requestingSpec || !board) return;
+    const jira = (jiraValue ?? "").trim();
+    if (!jira) {
+      showLocal("JIRA ID を入れてください。チケットがなければ NO-JIRA と入れてください。", "error");
+      document.getElementById("spec-jira")?.focus();
+      return;
+    }
+    requestingSpec = true;
+    renderMain();
+    // Answers typed a moment ago go along with the request.
+    for (const [key, timer] of timers) {
+      clearTimeout(timer);
+      timers.delete(key);
+    }
+    for (const input of el.main.querySelectorAll("input[data-key]")) {
+      if (drafts.has(input.dataset.key)) input.dispatchEvent(new Event("change"));
+    }
+    await Promise.allSettled([...saves]);
+    const result = await post("/api/request-spec", { jira }, 30000);
+    requestingSpec = false;
+    if (result.ok === false) showLocal(result.message || "依頼できませんでした。", "error");
+    else if (result.result === "unavailable") showLocal("いまの内容では、仕様は生成不可です。", "error");
+    else localMessage = null;
+    render();
+  }
+
+  function specRequestBlock(spec) {
+    if (spec?.status === "confirmed") return null;
+    const request = board.specRequest;
+    if (jiraValue === null) jiraValue = jiraFromPath(spec?.path) || request?.jira || "";
+    const waitingForAgent = request?.state === "requested";
+    const unsent = unsentCount();
+    const input = h("input", {
+      class: "sb-text-input sb-jira",
+      id: "spec-jira",
+      type: "text",
+      placeholder: "ABC-123 または NO-JIRA",
+      maxlength: "40",
+      autocomplete: "off",
+      spellcheck: "false",
+      dataset: { key: "spec:jira" },
+    });
+    input.value = jiraValue;
+    input.addEventListener("input", () => {
+      jiraValue = input.value;
+      localMessage = null;
+      renderSend();
+    });
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") requestSpec();
+    });
+    return h(
+      "div",
+      { class: "sb-spec-request" },
+      request?.state === "unavailable"
+        ? h(
+            "div",
+            { class: "sb-spec-unavailable", role: "status" },
+            h("p", {}, h("strong", { text: "仕様は生成不可" }), h("span", { class: "sb-tag", text: ` ${request.by === "agent" ? "エージェント" : "ボード"}の判定（${clock(request.at)}）` })),
+            request.reasons.length ? h("ul", {}, request.reasons.map((reason) => h("li", { text: reason }))) : null,
+            h("p", { class: "sb-item-note", text: "足りないところを壁打ちで埋めてから、もう一度押してください。" }),
+          )
+        : null,
+      waitingForAgent
+        ? h("p", { class: "sb-item-note", dataset: { tone: "action" }, text: `仕様の出力を依頼しました（保存先 ${request.path}）。エージェントが、出せるかを判定しています。` })
+        : h("p", {
+            class: "sb-item-note",
+            text: spec
+              ? "いまのモデルで、仕様の下書きを出し直せます。"
+              : "モデリングの途中でも、いまの内容で仕様の下書きを出せます。情報が足りないときや、保留が多すぎるときは「生成不可」と表示します。",
+          }),
+      h(
+        "div",
+        { class: "sb-item-row" },
+        h("label", { class: "sb-tag", for: "spec-jira", text: "JIRA ID" }),
+        input,
+        h("button", {
+          class: spec ? "sb-choice" : "sb-primary",
+          type: "button",
+          text: requestingSpec ? "依頼しています…" : spec ? "いまの内容で出し直す" : "仕様を出す",
+          disabled: requestingSpec || waitingForAgent,
+          dataset: { key: "spec:request" },
+          onclick: requestSpec,
+        }),
+      ),
+      unsent && !waitingForAgent ? h("p", { class: "sb-item-note", text: `未送信の回答 ${unsent} 件も、一緒に送ります。` }) : null,
+    );
+  }
+
   // Whether the text on screen is the text of the file: the file is what gets handed over.
   function specSourceNote(spec) {
     if (spec.inSync) return "このファイルの内容を表示しています";
@@ -770,7 +879,11 @@
     const head = h("div", { class: "sb-view-head" }, h("h2", { text: "引き渡し仕様" }), h("p", { text: "実装するエージェントに渡す、文字だけの仕様です。" }));
     const spec = board.spec;
     if (!spec) {
-      return [head, h("div", { class: "sb-empty" }, h("strong", { text: "仕様はまだありません。" }), "モデルが固まったら、チャットで「仕様にまとめて」と頼むと、ここに下書きが出ます。")];
+      return [
+        head,
+        h("div", { class: "sb-empty" }, h("strong", { text: "仕様はまだありません。" }), "モデルが固まったら、チャットで「仕様にまとめて」と頼むと、ここに下書きが出ます。途中でも、下の「仕様を出す」で出せます。"),
+        specRequestBlock(null),
+      ];
     }
     const open = totalOpen();
     return [
@@ -780,6 +893,7 @@
       spec.status === "draft" && open > 0 && !confirmingSpec
         ? h("p", { class: "sb-spec-note", text: `未確認が ${open} 件残っています。確定する前に「まとめ」で確かめるか、仕様の「未確定事項と仮定」に載っていることを確かめてください。` })
         : null,
+      specRequestBlock(spec),
       h("div", { class: "sb-spec-text" }, specLines(spec.text)),
     ];
   }
@@ -800,6 +914,9 @@
     const confirmed = board.counts.decisions.confirmed;
     el.meter.hidden = !board.diagrams.length;
     el.meter.replaceChildren(h("span", { class: "sb-count", dataset: { tone: open ? "pencil" : undefined }, text: `未確認 ${open}` }), h("span", { class: "sb-count", text: `確認済み ${confirmed}` }));
+    // "仕様を出す" from any tab, as long as there is something to write up and it is not settled yet.
+    el.specRequest.hidden = !board.diagrams.length || board.spec?.status === "confirmed";
+    el.specRequest.textContent = board.specRequest?.state === "requested" ? "仕様を依頼中" : "仕様を出す";
   }
 
   function tabButton(tab, here) {
@@ -884,6 +1001,30 @@
     const shown = localMessage || serverStatus;
     el.status.textContent = shown.message || (count ? "送るまでエージェントには届きません。" : "");
     el.status.dataset.state = shown.state || "idle";
+  }
+
+  // ---------- The agent at work ----------
+
+  // The words are a live region and change only when the work does; the clock beside them
+  // ticks every second and is kept from screen readers, which would read it out each time.
+  function renderBusy() {
+    const busy = Boolean(agent.busy);
+    el.busy.hidden = !busy;
+    if (!busy) {
+      clearInterval(busyTicker);
+      busyTicker = null;
+      el.busyText.textContent = "";
+      return;
+    }
+    const words = agent.intent ? `エージェント: ${agent.intent}` : "エージェントが考えています…";
+    if (el.busyText.textContent !== words) el.busyText.textContent = words;
+    tickBusy();
+    busyTicker ??= setInterval(tickBusy, 1000);
+  }
+
+  function tickBusy() {
+    const seconds = agent.since ? Math.max(0, Math.floor((Date.now() - agent.since) / 1000)) : 0;
+    el.busyTime.textContent = `（${seconds >= 60 ? `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒` : `${seconds} 秒`}）`;
   }
 
   function showLocal(message, state = "idle") {
@@ -1038,6 +1179,13 @@
     renderSend();
   });
 
+  el.specRequest.addEventListener("click", () => {
+    selectTab("spec");
+    const field = document.getElementById("spec-jira");
+    if (field && !field.value.trim()) field.focus();
+    else el.main.querySelector('[data-key="spec:request"]')?.focus();
+  });
+
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
     theme = currentTheme();
     svgCache.clear();
@@ -1060,8 +1208,18 @@
       serverStatus = JSON.parse(event.data);
       renderSend();
     });
+    source.addEventListener("agent", (event) => {
+      agent = JSON.parse(event.data);
+      renderBusy();
+    });
     source.onerror = () => {
       failures += 1;
+      // Cut off from the board, the panel cannot know when the agent finishes: do not
+      // keep saying it is working. A reconnect brings the true state back.
+      if (agent.busy) {
+        agent = { busy: false, intent: "", since: null };
+        renderBusy();
+      }
       if (failures >= 3) showLocal("ボードとの接続が切れました。パネルを開き直してください。", "error");
     };
   }
