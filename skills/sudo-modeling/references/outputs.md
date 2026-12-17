@@ -20,14 +20,15 @@ docs/model/<slug>/
 
 .github/specs/
 ├── <JIRA ID>/spec.md        ストック  実装に渡す、文字だけの仕様（確定のたびにモデルから作り直す）
+├── <JIRA ID>/spec.html      ストック  人がレビューするための表示（spec.md を書き換えるたびにスクリプトで作り直す）
 ├── <JIRA ID>/testcases.md   ストック  受入テストケース（人が読む。頼まれたときだけ）
-└── NO-JIRA/<名前>.spec.md             JIRA のチケットがない場合の仕様（テストケースは <名前>.testcases.md）
+└── NO-JIRA/<名前>.spec.md             JIRA のチケットがない場合の仕様（表示は <名前>.spec.html、テストケースは <名前>.testcases.md）
 ```
 
 - ストックは、ループのたびに現状に合わせて書き換える。古い内容を残さない。
 - フローは、後から直さない。考えが変わったら、新しい行や新しいファイルを足す。
 - `as-is.md` は既存のプロジェクトがあるときだけ作る。形式は `as-is.md`（参照ファイル）にある。
-- 仕様は、人が仕様にまとめるよう頼んだときに作る。保存先は `.github/specs/<JIRA ID>/spec.md`（答えが `NO-JIRA` のときは `.github/specs/NO-JIRA/<名前>.spec.md`）で、JIRA ID は人に聞いて決める。決め方、形式、確定の手順は `handoff.md` にある。
+- 仕様は、人が仕様にまとめるよう頼んだときに作る。保存先は `.github/specs/<JIRA ID>/spec.md`（答えが `NO-JIRA` のときは `.github/specs/NO-JIRA/<名前>.spec.md`）で、JIRA ID は人に聞いて決める。決め方、形式、確定の手順は `handoff.md` にある。spec.md の隣に、人がレビューするための HTML も作る。作り方は `spec-html.md` にある。
 - O の具体例は増えやすい。`scenarios.md` に残すのは、モデルの形を決めたシナリオと、後で受入基準にしたいシナリオだけにする。役目を終えたものは消してよい。
 
 ## README.md（現在地）
