@@ -47,7 +47,7 @@ canvas `sudo-board` を、次の入力で開く。
 | `title` | ボードの表示名 |
 | `stage` | `{ current, note }`。`current` は `S` / `U` / `O` / `D` / `review`（まとめ）/ `handoff`（引き渡し）。`note` は現在地を一言で（例: 具体例で揺さぶり中）。ボードは `current` のタブを自動で開く |
 | `diagrams[]` | `{ id, kind, title, caption, mermaid, asIs }`。`kind` は `S` / `U` / `O` / `D`。`caption` には図の読み方か、この図で確かめたいことを書く。既存のコードから読んだ現状の図には `asIs: true` を付ける（ボードに「現状」と表示され、これからの案より先に並ぶ） |
-| `assumptions[]` | `{ id, text, ref, note, status }`。`ref` は対象の図の `id`。`note` は違った場合の影響。`status` は通常送らない（新規は `hypothesis` になる）。人がチャットで判定を伝えたときだけ送る（ボードには「チャットで反映」と出る）。人がボードで付けた、まだ送られていない判定と違う `status` は受け付けられず、`warnings` にその判定が出る。**`text` を変えると、付いていた判定は外れて仮説に戻る**（人にもボードでそう表示される） |
+| `assumptions[]` | `{ id, text, ref, note, status }`。`ref` は対象の図の `id`。`note` は違った場合の影響。`status` は通常送らない（新規は `hypothesis` になる）。人がチャットで判定を伝えたときと、暫定値の一覧で人が直さなかったものを確定するときだけ送る（ボードには「チャットで反映」と出る）。暫定値は `text` を「暫定値: 」で始める（`dialogue.md` の「暫定値の一覧」）。人がボードで付けた、まだ送られていない判定と違う `status` は受け付けられず、`warnings` にその判定が出る。**`text` を変えると、付いていた判定は外れて仮説に戻る**（人にもボードでそう表示される） |
 | `questions[]` | `{ id, text, ref, options[], recommended, why, allowOther, closed }`。`recommended` は推奨する選択肢の番号（0 始まり）。`why` は推奨の理由か、この質問で何が決まるか。**`text` や `options` を変えると、付いていた回答は外れる**。まだ送られていない回答がある質問に `closed: true` を送ると、1 回目は閉じずに、その回答が `warnings` に出る。回答を反映してから、もう一度送る |
 | `decisions[]` | `{ id, text, confidence, by, ref }`。`confidence` は `confirmed` / `hypothesis` / `unverified`。`by` は誰が決めた・確かめたか（分からなければ推測せず「ボードの回答」）。`confirmed` でない決定は、ボードの「未確認」に数えられる。仮置きの決定が確かめられたら、同じ `id` で `confidence` を上げるか、置き換えた古い決定を `remove` する |
 | `glossary[]` | `{ term, en, definition, status }`。`status` は `agreed` / `candidate`。**渡すと用語集全体を置き換える**ので、毎回すべての用語を送る |
@@ -104,7 +104,7 @@ sudoボード「備品貸出管理」（boardId: equipment-lending）で、ユ�
 2. `diagrams` で、影響する図を直す。
 3. `questions` で、答えの出た質問を `closed: true` にする。
 4. 「違う」とされた仮定は、正しい内容が分かったなら `remove.assumptions` で消し、決定として残す。分からないなら、新しい質問にして、仮定は消す（残すと、その図はずっと「反映待ち」のまま）。
-5. `questions` と `assumptions` に、次に確かめる 2〜3 件を足す。
+5. `questions` に次の分かれ目の質問（0〜3 問）を、`assumptions` に次の仮定と暫定値（`text` を「暫定値: 」で始める）を足す。暫定値の一覧で人が直さなかったものは、`status: "confirmed"` を送る（`dialogue.md`）。
 6. `stage` を現在地に合わせる。
 
 回答が「判定を取り消した」「回答を取り消した」のときは、前に記録した決定を `hypothesis` に戻すか、取り消したことを決定ログに追記する。
@@ -202,6 +202,7 @@ Awesome Copilot の Diagram Explorer（`diagram-viewer` プラグイン、canvas
 ## 3. canvas なし（チャットとファイル）
 
 - 図は `docs/model/<slug>/` のファイルに Mermaid で書き、チャットにも同じ Mermaid のコードブロックを出す。チャットで図として表示されない環境では、ファイルをプレビューで開いてもらう。
-- 仮定は番号つきの一覧で書く（`A1`、`A2`…）。人には「A2 は違う」のように番号で答えてもらう。
+- 仮定は番号つきの一覧で書く（`A1`、`A2`…）。人には「A2 は違う」のように番号で答えてもらう。ボードの `note` に当たるもの（違った場合の影響と、現状を引き継ぐ仮定の根拠）は、仮定の文の後ろに続けて書く（「A6 チェックインの前なら、予約者と総務担当者は、これまでどおり予約を取り消せる。（現状: 予約者と総務だけが取り消せる。根拠: `src/reservations/ReservationService.js` の `cancel`）」）。
 - 質問は選択肢に番号を振って書く。人には「Q1 は 3」のように答えてもらう。
-- 1 ループの形は変えない。図 1〜2 枚、質問 2〜3 問で止まり、回答を待つ。
+- 暫定値の一覧は、仮定とは別の見出し（「暫定値（直したいものだけ教えてください）」）の下に、番号つきで書く。番号は仮定と同じ `A…` を続けて振る。人には「A13 は 5 分前から」のように、直したいものだけを答えてもらう。
+- 1 ループの形は変えない。図 1〜2 枚、質問 0〜3 問、暫定値の一覧で止まり、回答を待つ。

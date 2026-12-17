@@ -1,0 +1,5 @@
+{
+  "db": { "connectionString": "postgres://booking:CHANGE_ME@db.internal.example:5432/booking" },
+  "smtp": { "host": "smtp.internal.example", "port": 587, "from": "room-booking@example.com" },
+  "adminEmails": []
+}
