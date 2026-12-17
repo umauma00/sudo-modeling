@@ -901,6 +901,43 @@ test("the panel is told while the agent is at work, from turn events and from th
     assert.equal((await agentNow()).busy, true);
     session.emit("session.idle");
     assert.equal((await agentNow()).busy, false);
+
+    // A late intent does not start a turn; a new turn starts with no old intent; a second
+    // turn_start within a turn keeps its start time.
+    session.emit("assistant.intent", { data: { intent: "遅れて届いた" } });
+    assert.equal((await agentNow()).busy, false);
+    session.emit("assistant.turn_start", { data: {} });
+    session.emit("assistant.intent", { data: { intent: "前の作業" } });
+    const first = await agentNow();
+    await sleep(5);
+    session.emit("assistant.turn_start", { data: {} });
+    const second = await agentNow();
+    assert.deepEqual([second.intent, second.since], ["", first.since]);
+    session.emit("session.idle");
+
+    // A short turn that ends before the send itself returns is not left marked busy.
+    await board.post("/api/answer", { questionId: "Q1", choice: 1 });
+    session.delayMs = 80;
+    try {
+        const sending = board.post("/api/submit", {});
+        await sleep(20);
+        assert.equal((await agentNow()).busy, true, "busy from the moment the send starts");
+        session.emit("session.idle");
+        assert.equal((await sending).status, 200);
+    } finally {
+        session.delayMs = 0;
+    }
+    assert.equal((await agentNow()).busy, false);
+
+    // A send that fails takes the bar back down.
+    await board.post("/api/answer", { questionId: "Q1", choice: 0 });
+    session.failWith = "offline";
+    try {
+        assert.equal((await board.post("/api/submit", {})).status, 409);
+    } finally {
+        session.failWith = null;
+    }
+    assert.equal((await agentNow()).busy, false);
 });
 
 test("boards are kept per repository, separate per id, and survive a restart", async () => {

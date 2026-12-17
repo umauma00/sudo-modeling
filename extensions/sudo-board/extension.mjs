@@ -1010,11 +1010,12 @@ let activityTimer = null;
 function setAgentActivity(next) {
     const busy = Boolean(next.busy);
     const value = { busy, intent: busy ? cleanText(next.intent ?? agentActivity.intent, 120) : "", since: busy ? agentActivity.since || Date.now() : null };
+    // Every sign of work starts the limit again, so a long turn is not cut off midway.
+    clearTimeout(activityTimer);
+    activityTimer = busy ? setTimeout(() => setAgentActivity({ busy: false }), ACTIVITY_LIMIT_MS) : null;
+    activityTimer?.unref?.();
     if (JSON.stringify(value) === JSON.stringify(agentActivity)) return;
     agentActivity = value;
-    clearTimeout(activityTimer);
-    if (busy) activityTimer = setTimeout(() => setAgentActivity({ busy: false }), ACTIVITY_LIMIT_MS);
-    activityTimer?.unref?.();
     for (const boardId of clients.keys()) broadcast(boardId, "agent", agentActivity);
 }
 
@@ -1288,10 +1289,13 @@ const sendingBoards = new Set();
 
 async function sendToAgent(board, prompt, displayPrompt) {
     setStatus(board.boardId, { state: "sending", message: "送信中…" });
+    // Busy from before the send, not after: a short turn can end (session.idle) before the
+    // send itself returns, and would then be left marked busy.
+    const wasBusy = agentActivity.busy;
+    setAgentActivity({ busy: true });
     try {
         try {
             await session.send({ prompt, displayPrompt, mode: "enqueue" });
-            setAgentActivity({ busy: true });
         } catch (error) {
             // Older SDK builds accept only { prompt }. Do not try again when the first attempt
             // may have gone through after all (a timeout, a dropped connection): the agent
@@ -1300,10 +1304,10 @@ async function sendToAgent(board, prompt, displayPrompt) {
             if (/\btimed? ?out\b|\btimeout\b|ETIMEDOUT|AbortError|\baborted\b|\bnetwork\b|socket hang up|\bconnection (closed|reset)\b|ECONN|EPIPE/i.test(text)) throw error;
             log(`session.send with options failed (${error.message}); retrying with prompt only.`, "warning");
             await session.send({ prompt });
-            setAgentActivity({ busy: true });
         }
         return { ok: true };
     } catch (error) {
+        if (!wasBusy) setAgentActivity({ busy: false });
         const message = `送信できませんでした: ${error.message}`;
         setStatus(board.boardId, { state: "error", message });
         return { ok: false, message };
@@ -1725,13 +1729,14 @@ session = await joinSession({ canvases: [sudoBoard] });
 // The agent's turns, as the session reports them. An event this runtime does not send
 // simply never arrives; the sends above and session.idle still drive the bar.
 const eventData = (event) => (event && typeof event === "object" && event.data && typeof event.data === "object" ? event.data : event || {});
-session.on?.("assistant.turn_start", () => setAgentActivity({ busy: true }));
+session.on?.("assistant.turn_start", () => setAgentActivity({ busy: true, intent: "" }));
 session.on?.("assistant.intent", (event) => {
+    // Only says what a turn under way is doing; one that arrives after the turn ended does
+    // not start another.
     const intent = eventData(event).intent;
-    if (typeof intent === "string") setAgentActivity({ busy: true, intent });
+    if (agentActivity.busy && typeof intent === "string") setAgentActivity({ busy: true, intent });
 });
 session.on?.("session.idle", () => {
-    setAgentActivity({ busy: false });
     for (const [boardId, status] of statuses) {
         if (status.state === "waiting" || status.state === "sending") setStatus(boardId, { state: "idle", message: "" });
     }
@@ -1744,4 +1749,5 @@ session.on?.("session.idle", () => {
             touch(board);
         }
     }
+    setAgentActivity({ busy: false });
 });

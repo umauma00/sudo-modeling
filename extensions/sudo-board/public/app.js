@@ -37,6 +37,7 @@
     specRequest: document.getElementById("spec-request"),
     busy: document.getElementById("busy"),
     busyText: document.getElementById("busy-text"),
+    busyTime: document.getElementById("busy-time"),
   };
 
   let board = null;
@@ -1004,19 +1005,26 @@
 
   // ---------- The agent at work ----------
 
+  // The words are a live region and change only when the work does; the clock beside them
+  // ticks every second and is kept from screen readers, which would read it out each time.
   function renderBusy() {
     const busy = Boolean(agent.busy);
     el.busy.hidden = !busy;
-    el.main.setAttribute("aria-busy", String(busy));
     if (!busy) {
       clearInterval(busyTicker);
       busyTicker = null;
+      el.busyText.textContent = "";
       return;
     }
+    const words = agent.intent ? `エージェント: ${agent.intent}` : "エージェントが考えています…";
+    if (el.busyText.textContent !== words) el.busyText.textContent = words;
+    tickBusy();
+    busyTicker ??= setInterval(tickBusy, 1000);
+  }
+
+  function tickBusy() {
     const seconds = agent.since ? Math.max(0, Math.floor((Date.now() - agent.since) / 1000)) : 0;
-    const elapsed = seconds >= 60 ? `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒` : `${seconds} 秒`;
-    el.busyText.textContent = `${agent.intent ? `エージェント: ${agent.intent}` : "エージェントが考えています…"}（${elapsed}）`;
-    busyTicker ??= setInterval(renderBusy, 1000);
+    el.busyTime.textContent = `（${seconds >= 60 ? `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒` : `${seconds} 秒`}）`;
   }
 
   function showLocal(message, state = "idle") {
@@ -1206,6 +1214,12 @@
     });
     source.onerror = () => {
       failures += 1;
+      // Cut off from the board, the panel cannot know when the agent finishes: do not
+      // keep saying it is working. A reconnect brings the true state back.
+      if (agent.busy) {
+        agent = { busy: false, intent: "", since: null };
+        renderBusy();
+      }
       if (failures >= 3) showLocal("ボードとの接続が切れました。パネルを開き直してください。", "error");
     };
   }
