@@ -279,6 +279,7 @@ body.only-open .step:not([data-open]), body.only-open .lane-head, body.only-open
 body.only-open .scope:not(:has([data-open])), body.only-open .open:not(:has([data-open])), body.only-open .sub:not(:has([data-open])),
 body.only-open .sec > .note, body.only-open .uc-pre, body.only-open .uc-fail:not(:has([data-open])), body.only-open .flow-title { display: none; }
 body.only-open .flow { grid-template-columns: 1fr; }
+body.only-open .nav li:not([data-open-sec]) a { opacity: .4; pointer-events: none; }
 body.only-open .step { grid-column: 1; }
 
 pre.code { background: var(--fig); border: 1px solid var(--line-2); padding: .75rem 1rem; overflow-x: auto; font-family: var(--mono); font-size: .82rem; line-height: 1.6; border-radius: 8px; }
@@ -315,16 +316,16 @@ html.no-mermaid .no-mermaid-note { display: block; }
 <nav class="nav" aria-label="目次">
   <ol>
     <li><a href="#s0"><span class="nav-n">0</span><span class="nav-t">この仕様の読み方</span></a></li>
-    <li><a href="#s1"><span class="nav-n">1</span><span class="nav-t">目的と範囲</span><span class="nav-badge c-hyp" title="判断待ち 1 件">1</span></a></li>
+    <li data-open-sec><a href="#s1"><span class="nav-n">1</span><span class="nav-t">目的と範囲</span><span class="nav-badge c-hyp" title="判断待ち 1 件">1</span></a></li>
     <li><a href="#s2"><span class="nav-n">2</span><span class="nav-t">人と外部システム</span></a></li>
     <li><a href="#s3"><span class="nav-n">3</span><span class="nav-t">用語</span></a></li>
     <li><a href="#s4"><span class="nav-n">4</span><span class="nav-t">概念と関係</span></a></li>
-    <li><a href="#s5"><span class="nav-n">5</span><span class="nav-t">ルールと制約</span><span class="nav-badge c-hyp" title="判断待ち 4 件">4</span></a></li>
+    <li data-open-sec><a href="#s5"><span class="nav-n">5</span><span class="nav-t">ルールと制約</span><span class="nav-badge c-hyp" title="判断待ち 4 件">4</span></a></li>
     <li><a href="#s6"><span class="nav-n">6</span><span class="nav-t">状態の移り変わり</span></a></li>
     <li><a href="#s7"><span class="nav-n">7</span><span class="nav-t">ユースケース</span></a></li>
-    <li><a href="#s8"><span class="nav-n">8</span><span class="nav-t">受入基準</span><span class="nav-badge c-hyp" title="判断待ち 4 件">4</span></a></li>
+    <li data-open-sec><a href="#s8"><span class="nav-n">8</span><span class="nav-t">受入基準</span><span class="nav-badge c-hyp" title="判断待ち 4 件">4</span></a></li>
     <li><a href="#s9"><span class="nav-n">9</span><span class="nav-t">既存システムとの関係</span></a></li>
-    <li><a href="#s10"><span class="nav-n">10</span><span class="nav-t">未確定事項と仮定</span><span class="nav-badge c-unv" title="判断待ち 5 件">5</span></a></li>
+    <li data-open-sec><a href="#s10"><span class="nav-n">10</span><span class="nav-t">未確定事項と仮定</span><span class="nav-badge c-unv" title="判断待ち 5 件">5</span></a></li>
     <li><a href="#s11"><span class="nav-n">11</span><span class="nav-t">変更履歴</span></a></li>
   </ol>
 </nav>
@@ -757,7 +758,7 @@ html.no-mermaid .no-mermaid-note { display: block; }
   <h2 class="pn-h">確度の内訳<span class="n">51 行</span></h2>
   <div class="bar" role="img" aria-label="確認済み 43 件、仮置き 7 件、未確認 1 件"><span class="bar-seg c-ok" style="flex-grow:43" title="確認済み 43 件"></span><span class="bar-seg c-hyp" style="flex-grow:7" title="仮置き 7 件"></span><span class="bar-seg c-unv" style="flex-grow:1" title="未確認 1 件"></span></div>
   <ul class="legend"><li class="c-ok"><span class="sw" aria-hidden="true"></span><span>確認済み</span><b>43</b></li><li class="c-hyp"><span class="sw" aria-hidden="true"></span><span>仮置き</span><b>7</b></li><li class="c-unv"><span class="sw" aria-hidden="true"></span><span>未確認</span><b>1</b></li></ul>
-  <p class="pn-note">確度の付いた行の数。「未確定事項と仮定」の章からは、ほかの章にない項目（質問など）だけを数えている。</p>
+  <p class="pn-note">確度の付いた行の数。「未確定事項と仮定」の章からは、ほかの章にない項目（質問など）だけを数えている。左の目次の数は章ごとに数えるので、この章にはほかの章と重なる行も入る。</p>
 </section>
   <section class="pn-block pn-before">
   <h2 class="pn-h">実装の前に確かめること<span class="n">1 件</span></h2>
@@ -790,7 +791,13 @@ html.no-mermaid .no-mermaid-note { display: block; }
   function mark() {
     ticking = false;
     var cur = secs.length ? secs[0].id : null;
-    secs.forEach(function (s) { if (s.offsetParent !== null && s.getBoundingClientRect().top < 140) cur = s.id; });
+    var atEnd = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
+    secs.forEach(function (s) {
+      if (s.offsetParent === null) return;
+      var top = s.getBoundingClientRect().top;
+      // 最下端まで来たら、画面に頭が見えている最後の章を「いま」とする（最後の章は上まで届かないため）
+      if (top < 140 || (atEnd && top < window.innerHeight)) cur = s.id;
+    });
     Object.keys(links).forEach(function (k) {
       var on = k === cur;
       links[k].classList.toggle("is-current", on);

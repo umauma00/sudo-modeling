@@ -573,7 +573,7 @@ function summaryBar(counts) {
   <h2 class="pn-h">確度の内訳<span class="n">${total} 行</span></h2>
   <div class="bar" role="img" aria-label="確認済み ${counts.confirmed} 件、仮置き ${counts.hypothesis} 件、未確認 ${counts.unverified} 件">${seg("confirmed")}${seg("hypothesis")}${seg("unverified")}</div>
   <ul class="legend">${legend("confirmed")}${legend("hypothesis")}${legend("unverified")}</ul>
-  <p class="pn-note">確度の付いた行の数。「未確定事項と仮定」の章からは、ほかの章にない項目（質問など）だけを数えている。</p>
+  <p class="pn-note">確度の付いた行の数。「未確定事項と仮定」の章からは、ほかの章にない項目（質問など）だけを数えている。左の目次の数は章ごとに数えるので、この章にはほかの章と重なる行も入る。</p>
 </section>`;
 }
 
@@ -708,7 +708,7 @@ ${CSS}
 <div class="app">
 <nav class="nav" aria-label="目次">
   <ol>
-    ${toc.map((x) => `<li><a href="#${x.anchor}"><span class="nav-n">${x.num ?? ""}</span><span class="nav-t">${esc(x.title)}</span>${x.openN ? `<span class="nav-badge ${x.unv ? "c-unv" : "c-hyp"}" title="判断待ち ${x.openN} 件">${x.openN}</span>` : ""}</a></li>`).join("\n    ")}
+    ${toc.map((x) => `<li${x.openN ? " data-open-sec" : ""}><a href="#${x.anchor}"><span class="nav-n">${x.num ?? ""}</span><span class="nav-t">${esc(x.title)}</span>${x.openN ? `<span class="nav-badge ${x.unv ? "c-unv" : "c-hyp"}" title="判断待ち ${x.openN} 件">${x.openN}</span>` : ""}</a></li>`).join("\n    ")}
   </ol>
 </nav>
 <main id="main">
@@ -1019,6 +1019,7 @@ body.only-open .step:not([data-open]), body.only-open .lane-head, body.only-open
 body.only-open .scope:not(:has([data-open])), body.only-open .open:not(:has([data-open])), body.only-open .sub:not(:has([data-open])),
 body.only-open .sec > .note, body.only-open .uc-pre, body.only-open .uc-fail:not(:has([data-open])), body.only-open .flow-title { display: none; }
 body.only-open .flow { grid-template-columns: 1fr; }
+body.only-open .nav li:not([data-open-sec]) a { opacity: .4; pointer-events: none; }
 body.only-open .step { grid-column: 1; }
 
 pre.code { background: var(--fig); border: 1px solid var(--line-2); padding: .75rem 1rem; overflow-x: auto; font-family: var(--mono); font-size: .82rem; line-height: 1.6; border-radius: 8px; }
@@ -1054,7 +1055,13 @@ const CLIENT_JS = String.raw`
   function mark() {
     ticking = false;
     var cur = secs.length ? secs[0].id : null;
-    secs.forEach(function (s) { if (s.offsetParent !== null && s.getBoundingClientRect().top < 140) cur = s.id; });
+    var atEnd = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
+    secs.forEach(function (s) {
+      if (s.offsetParent === null) return;
+      var top = s.getBoundingClientRect().top;
+      // 最下端まで来たら、画面に頭が見えている最後の章を「いま」とする（最後の章は上まで届かないため）
+      if (top < 140 || (atEnd && top < window.innerHeight)) cur = s.id;
+    });
     Object.keys(links).forEach(function (k) {
       var on = k === cur;
       links[k].classList.toggle("is-current", on);
