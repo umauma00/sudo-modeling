@@ -11,7 +11,7 @@
 | `repo/.github/specs/NO-JIRA/room-checkin.spec.md` | スキルが出力した、確定済みの引き渡し仕様 |
 | `repo/.github/specs/NO-JIRA/room-checkin.spec.html` | 仕様から同梱のスクリプトで作った、レビュー用の HTML |
 | `repo/.github/specs/NO-JIRA/room-checkin.testcases.md` | 仕様から作った受入テストケース（テストステップ・テストデータ・期待値） |
-| `run-log.md` | ループごとの記録と、通しで見つけたスキルの穴（F1〜F8。F7 と F8 は使っている人からの指摘と要望） |
+| `run-log.md` | ループごとの記録と、通しで見つけたスキルの穴（F1〜F10。F7 と F8 は使っている人からの指摘と要望。F9 と F10 は通しのあとの点検で見つけたもの） |
 
 ## 読む順番
 
