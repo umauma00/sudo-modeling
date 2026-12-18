@@ -54,6 +54,8 @@ before(async () => {
     projectDir = await mkdtemp(join(tmpdir(), "sudo-board-project-"));
     process.env.SUDO_BOARD_DATA_DIR = dataDir;
     process.env.SUDO_BOARD_PROJECT_ROOT = projectDir;
+    // The tests update a board right after opening it; the grace for a loading panel is tested apart.
+    process.env.SUDO_BOARD_PANEL_GRACE_MS = "0";
     await import("../extension.mjs");
     session = globalThis.__sudoBoardTestSession;
     canvas = session.canvases[0];
@@ -144,7 +146,9 @@ test("update_board adds items by id and counts what no person has confirmed yet"
     assert.deepEqual(result.counts.decisions, { total: 3, confirmed: 1, hypothesis: 1, unverified: 1 });
     assert.equal(result.counts.open, 5, "hypotheses, unanswered questions, and decisions that are not confirmed");
     assert.equal(result.counts.waiting, 0);
-    assert.deepEqual(result.warnings, []);
+    // Nobody has the board open, so the agent is told that nobody sees the question.
+    assert.equal(result.warnings.length, 1, JSON.stringify(result.warnings));
+    assert.match(result.warnings[0], /^質問（Q1）をボードに出しましたが、いまボードにつながっているパネルがありません。/);
 
     // "違う" and an answer are no longer open, but the agent still has to work them in.
     await board.post("/api/assumption", { id: "A2", status: "rejected" });
@@ -253,6 +257,10 @@ test("submit sends one prompt with answers, verdicts and the comment", async () 
     assert.ok(prompt.includes("（0〜3 問。なければ出さない）"));
     assert.ok(prompt.includes("細部は質問にせず、暫定値の一覧にする。"));
     assert.ok(!prompt.includes("2〜3 問"));
+    // The next questions go on the board, not only in the chat, and without a その他 choice.
+    assert.ok(prompt.includes("update_board の questions でボードに出す"));
+    assert.ok(prompt.includes("チャットにだけ書かない。"));
+    assert.ok(prompt.includes("選択肢に「その他」「どれでもない」は入れない"));
     assert.deepEqual((await board.get()).pendingUserInput, { answers: [], assumptions: [] });
 
     const sentBefore = session.sent.length;
@@ -331,9 +339,10 @@ test("rewording an assumption or a question drops what the person said about the
         assumptions: [{ id: "A1", text: "社員はチャットから申請する" }],
         questions: [{ id: "Q1", text: "総務担当者はどこから承認しますか？" }, { id: "Q2", options: ["メール", "社内チャット"] }],
     });
-    assert.equal(result.warnings.length, 3, JSON.stringify(result.warnings));
+    assert.equal(result.warnings.length, 4, JSON.stringify(result.warnings));
     assert.match(result.warnings[0], /^仮定 "A1" の文面が変わったので、付いていた判定（合っている）を外し、仮説に戻しました。/);
     assert.match(result.warnings[1], /^質問 "Q1" の文面か選択肢が変わったので、付いていた回答を外しました。/);
+    assert.match(result.warnings[3], /^質問（Q1、Q2）をボードに出しましたが/);
     const state = await board.get();
     const a1 = state.assumptions.find((a) => a.id === "A1");
     assert.deepEqual([a1.text, a1.status, a1.statusBy], ["社員はチャットから申請する", "hypothesis", "agent"]);
@@ -345,6 +354,77 @@ test("rewording an assumption or a question drops what the person said about the
     const same = await board.update({ assumptions: [{ id: "A1", text: "社員はチャットから申請する", note: "違う場合は範囲が変わる" }] });
     assert.deepEqual(same.warnings, []);
     assert.equal((await board.get()).assumptions.find((a) => a.id === "A1").status, "rejected");
+});
+
+test("a choice that only says その他 is dropped, since the board always has a free-text field", async () => {
+    const board = await openBoard("other-choice");
+    const result = await board.update({
+        questions: [
+            { id: "Q1", text: "どこから申請しますか？", options: ["画面", "その他（自由記述）", "チャット"], recommended: 2 },
+            { id: "Q2", text: "どちらに近いですか？", options: ["案 A", "案 B", "どちらでもない"], recommended: 2 },
+            { id: "Q3", text: "対象の備品は？", options: ["PC だけ", "その他の備品も含める", "上記以外:"] },
+            { id: "Q4", text: "JIRA ID は？", options: ["ABC-1", "その他"], allowOther: false },
+        ],
+    });
+    const state = await board.get();
+    const q = Object.fromEntries(state.questions.map((entry) => [entry.id, entry]));
+    assert.deepEqual([q.Q1.options, q.Q1.recommended], [["画面", "チャット"], 1], "the recommendation moves with its choice");
+    assert.deepEqual([q.Q2.options, q.Q2.recommended], [["案 A", "案 B"], null], "a recommended その他 is no recommendation");
+    assert.deepEqual(q.Q3.options, ["PC だけ", "その他の備品も含める"], "a choice with content of its own stays");
+    assert.deepEqual(q.Q4.options, ["ABC-1", "その他"], "without a free-text field, その他 is the only way to say it");
+    assert.equal(result.warnings.filter((w) => /の選択肢から「/.test(w)).length, 3, JSON.stringify(result.warnings));
+
+    // Realistic wordings: only those that just mean "something else" go.
+    const choices = {
+        "その他・自由記述": true, "それ以外（自由記述）": true, "上記のいずれでもない": true, "どれにも当てはまらない": true, "Others": true, "その他…": true, "その他 ※具体的に": true, "その他の回答": true,
+        "該当なし": false, "当てはまらない": false, "その他の備品も含める": false, "他部署の承認も要る": false, "上記以外は手作業で行う": false,
+    };
+    for (const [option, other] of Object.entries(choices)) {
+        await board.update({ questions: [{ id: "T", text: `表: ${option}`, options: ["A", option] }] });
+        assert.deepEqual((await board.get()).questions.find((entry) => entry.id === "T").options, other ? ["A"] : ["A", option], option);
+    }
+
+    // An empty choice is skipped and the recommendation follows its choice past it.
+    await board.update({ questions: [{ id: "Q5", text: "どれにしますか？", options: ["", "A", "その他", "B"], recommended: 3 }] });
+    const q5 = (await board.get()).questions.find((entry) => entry.id === "Q5");
+    assert.deepEqual([q5.options, q5.recommended], [["A", "B"], 1]);
+
+    // Turning the free-text field on later drops the その他 that was kept without it.
+    const flipped = await board.update({ questions: [{ id: "Q4", allowOther: true }] });
+    assert.deepEqual((await board.get()).questions.find((entry) => entry.id === "Q4").options, ["ABC-1"]);
+    assert.ok(flipped.warnings.some((w) => /^質問 "Q4" の選択肢から「その他」を外しました/.test(w)));
+    // Resending the same list warns no more.
+    const again = await board.update({ questions: [{ id: "Q1", options: ["画面", "その他（自由記述）", "チャット"] }] });
+    assert.deepEqual(again.warnings.filter((w) => /の選択肢から「/.test(w)), []);
+
+    // Sending the same list again is no new question, so a given answer stays.
+    await board.post("/api/answer", { questionId: "Q1", choice: 1, other: "" });
+    await board.update({ questions: [{ id: "Q1", options: ["画面", "その他（自由記述）", "チャット"] }] });
+    assert.equal((await board.get()).questions.find((entry) => entry.id === "Q1").answer.choice, 1);
+});
+
+test("a question asked anew under an id that was closed is shown again, not filed as answered", async () => {
+    const board = await openBoard("reused-id");
+    await board.update({ questions: [{ id: "Q1", text: "どこから申請しますか？", options: ["画面", "チャット"] }] });
+    await board.post("/api/answer", { questionId: "Q1", choice: 0 });
+    await board.post("/api/submit", {});
+    await board.update({ questions: [{ id: "Q1", closed: true }] });
+    assert.equal((await board.get()).questions[0].closed, true);
+
+    const result = await board.update({ questions: [{ id: "Q1", text: "誰が承認しますか？", options: ["総務", "上長"] }] });
+    const q1 = (await board.get()).questions[0];
+    assert.deepEqual([q1.closed, q1.answer, q1.notice], [false, null, ""], "the old answer was taken in; nothing to tell the person");
+    assert.ok(result.warnings.some((w) => /^質問（Q1）をボードに出しましたが/.test(w)));
+    assert.ok(!result.warnings.some((w) => /付いていた回答を外しました/.test(w)));
+    // The same wording again is no new question: a closed question stays closed.
+    const createdClosed = await board.update({ questions: [{ id: "Q2", text: "何段階？", closed: true }] });
+    assert.deepEqual(createdClosed.warnings, []);
+    const same = await board.update({ questions: [{ id: "Q2", text: "何段階？" }] });
+    assert.equal((await board.get()).questions.find((q) => q.id === "Q2").closed, true);
+    assert.deepEqual(same.warnings, [], "a question created closed, or sent again unchanged, is no question asked");
+    // Closing in the same breath is the agent's to say.
+    await board.update({ questions: [{ id: "Q1", text: "承認は何段階ですか？", closed: true }] });
+    assert.equal((await board.get()).questions[0].closed, true);
 });
 
 test("a verdict the agent sets is marked as the agent's; one it names counts as received", async () => {
@@ -435,6 +515,10 @@ test("the panel reports how well a drawing fits, and a too-wide one draws a warn
         const failed = await send("flowchart TB\n  a[未閉じ --> b", { ok: false, error: "Parse error", fit: 0.3 });
         assert.deepEqual(failed.result.render, [{ id: "W", ok: false, error: "Parse error", fit: null }]);
         assert.deepEqual(failed.result.warnings, []);
+
+        // With a panel open, a new question draws no warning that nobody sees it.
+        const asked = await board.update({ questions: [{ id: "Q1", ref: "W", text: "どこから申請しますか？", options: ["画面", "チャット"] }] });
+        assert.deepEqual(asked.warnings, []);
     } finally {
         watcher.abort();
     }

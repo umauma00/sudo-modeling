@@ -71,6 +71,8 @@
   const saves = new Set(); // answers and verdicts on their way to the server
   const fresh = new Set();
   const seenRevs = new Map();
+  const seenQuestions = new Map(); // question id -> its wording, as last shown
+  const askedIds = new Set(); // questions asked since the person last had the board moved for them
   const sizeChoice = new Map(); // diagram id -> "whole" | "full", once the person has picked one
 
   // ---------- DOM helper ----------
@@ -175,6 +177,21 @@
     const open = assumptions.filter((a) => a.status === "hypothesis").length + questions.filter((q) => !q.closed && !q.answer).length + decisions.length;
     const waiting = assumptions.filter((a) => a.status === "rejected").length + questions.filter((q) => !q.closed && q.answer).length;
     return { assumptions, questions, decisions, open, waiting, settled: assumptions.length + questions.length > 0 && open === 0 && waiting === 0 };
+  }
+
+  // The tab on which a question can be read and answered, and whether a tab shows it.
+  function questionTab(q) {
+    const diagram = board.diagrams.find((d) => d.id === q.ref);
+    return diagram ? diagram.kind : null;
+  }
+
+  // Where it can be answered, not merely listed: "まとめ" lists a question that points at a
+  // drawing as a row, and only takes answers for the ones that point at none.
+  function showsQuestion(tab, q) {
+    if (tab === "spec") return true;
+    const kind = questionTab(q);
+    if (tab === "summary") return kind === null;
+    return tab in KINDS && (kind === null || kind === tab);
   }
 
   function looseItems() {
@@ -454,7 +471,7 @@
           )
         : null,
       q.allowOther !== false
-        ? textInput(key, q.answer?.other || "", q.options.length ? "どれでもない場合や補足" : "回答を書く", (value) =>
+        ? textInput(key, q.answer?.other || "", q.options.length ? "その他（選択肢にない答えや補足を書く）" : "回答を書く", (value) =>
             saveAnswer(q.id, latest()?.answer?.choice ?? null, value),
           )
         : null,
@@ -884,6 +901,21 @@
     return "ファイルへの反映を確かめているところです";
   }
 
+  // At handoff the board stands on this tab, so a question asked then (the JIRA ID, the few
+  // open points worth settling first) has to be answerable here, wherever it points.
+  function openQuestionsBlock() {
+    const open = board.questions.filter((q) => !q.closed);
+    if (!open.length) return null;
+    const ids = diagramIds();
+    // Away from its drawing, a question says which drawing it is about.
+    const item = (q) => {
+      const node = questionItem(q);
+      if (q.ref && ids.has(q.ref)) node.querySelector(".sb-item-text")?.prepend(h("span", { class: "sb-tag", text: `図 ${q.ref}` }), " ");
+      return node;
+    };
+    return h("div", { class: "sb-block" }, h("div", { class: "sb-items" }, h("div", { class: "sb-group" }, h("h3", { text: "答えてほしい質問" }), h("ul", {}, open.map(item)))));
+  }
+
   function specView() {
     const head = h("div", { class: "sb-view-head" }, h("h2", { text: "引き渡し仕様" }), h("p", { text: "実装するエージェントに渡す、文字だけの仕様です。" }));
     const spec = board.spec;
@@ -892,6 +924,7 @@
         head,
         h("div", { class: "sb-empty" }, h("strong", { text: "仕様はまだありません。" }), "モデルが固まったら、チャットで「仕様にまとめて」と頼むと、ここに下書きが出ます。途中でも、下の「仕様を出す」で出せます。"),
         specRequestBlock(null),
+        openQuestionsBlock(),
       ];
     }
     const open = totalOpen();
@@ -903,6 +936,7 @@
         ? h("p", { class: "sb-spec-note", text: `未確認が ${open} 件残っています。確定する前に「まとめ」で確かめるか、仕様の「未確定事項と仮定」に載っていることを確かめてください。` })
         : null,
       specRequestBlock(spec),
+      openQuestionsBlock(),
       h("div", { class: "sb-spec-text" }, specLines(spec.text)),
     ];
   }
@@ -1058,6 +1092,9 @@
 
   function selectTab(tab, scrollToDiagram) {
     activeTab = tab;
+    // A tab the person picks wins over a move that was held back while they typed.
+    if (board) lastStage = stageTab();
+    askedIds.clear();
     confirmingSpec = false;
     renderTabs();
     renderMain();
@@ -1085,12 +1122,31 @@
       if (!diagram.render || diagram.render.rev !== diagram.rev) queueRender(diagram);
     }
 
-    // Follow the agent to the stage it is working on, unless the person is typing.
+    // Questions the agent has just asked (new, or asked anew under the same id).
+    for (const q of board.questions) {
+      const wording = JSON.stringify([q.text, q.options]);
+      if (!first && seenQuestions.get(q.id) !== wording) askedIds.add(q.id);
+      seenQuestions.set(q.id, wording);
+    }
+
+    // Follow the agent to the stage it is working on, unless the person is typing. A move
+    // held back while they type is made at the next update instead of being lost.
     const stage = stageTab();
     const active = document.activeElement;
-    const typing = Boolean(active?.matches?.("input, textarea")) && (el.main.contains(active) || active.value.trim() !== "");
-    if (first || (stage !== lastStage && !typing)) activeTab = first && !board.diagrams.length ? "S" : stage;
-    lastStage = stage;
+    // Typing: a field in use with something in it. An empty field that merely kept the focus
+    // after a choice was clicked does not hold the board back.
+    const typing = Boolean(active?.matches?.("input, textarea")) && active.value.trim() !== "";
+    if (first) {
+      activeTab = board.diagrams.length ? stage : "S";
+      lastStage = stage;
+    } else if (!typing) {
+      if (stage !== lastStage) activeTab = stage;
+      lastStage = stage;
+      // A question the person cannot see is a question nobody answers: go to it.
+      const asked = board.questions.filter((q) => askedIds.has(q.id) && !q.closed && !q.answer);
+      if (asked.length && !asked.some((q) => showsQuestion(activeTab, q))) activeTab = questionTab(asked[0]) || stage;
+      askedIds.clear();
+    }
     render();
   }
 

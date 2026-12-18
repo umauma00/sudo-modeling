@@ -90,6 +90,9 @@ const SPEC_STATUS = ["draft", "confirmed"];
 
 const LIMITS = { diagrams: 40, items: 200, text: 2000, answer: 600, mermaid: 20000, spec: 80000, id: 64, body: 1024 * 1024 };
 const RENDER_WAIT_MS = 2500;
+// Right after open the panel may still be loading; no panel by then is no news yet.
+const PANEL_GRACE_MS = Number(process.env.SUDO_BOARD_PANEL_GRACE_MS ?? 5000);
+const openedAt = new Map(); // boardId -> when the agent last opened it
 
 let session;
 
@@ -162,6 +165,15 @@ function verdictKey(assumption) {
 }
 
 const NO_VERDICT = verdictKey({ status: "hypothesis" });
+
+// A choice that only means "something else" (その他（自由記述）, どれでもない, 上記以外 ...).
+// A choice with content of its own, such as "その他の備品も含める", is not one, and neither is
+// an answer in its own right such as "該当なし". Matched after NFKC, so （） arrive as ().
+const OTHER_CHOICE = /^(?:(?:その他|そのほか)(?:の(?:回答|答え))?|ほか|他|それ以外|これら以外|上記以外|以上以外|上記のいずれでもない|上記のどれでもない|どれでもない|どちらでもない|いずれでもない|いずれも違う|どれも違う|どれにも当てはまらない|自由記述|自由回答|others?|none of (?:the )?above)\s*(?:[・/／,、]\s*(?:自由記述|自由回答|記入|入力))?\s*(?:[(【\[][^)】\]]*[)】\]])?\s*(?:※.*)?[:：.。…]*\s*$/i;
+
+function isOtherChoice(option) {
+    return OTHER_CHOICE.test(String(option).normalize("NFKC").replace(/\s+/g, " ").trim());
+}
 
 function markQuestion(question) {
     question.unsent = !question.closed && answerKey(question.answer) !== (question.sentKey || "");
@@ -495,6 +507,7 @@ const STATUS_WORD = { ...VERDICT_LABEL, hypothesis: "判定の取り消し" };
 function applyUpdate(board, input) {
     const warnings = [];
     const changedDiagrams = new Set();
+    const askedQuestions = [];
     let changed = false;
 
     if (typeof input.title === "string" && input.title.trim()) {
@@ -635,25 +648,58 @@ function applyUpdate(board, input) {
         item.text = text;
         if (raw.ref !== undefined) item.ref = cleanId(raw.ref) || null;
         if (raw.why !== undefined) item.why = cleanText(raw.why, 400);
-        if (Array.isArray(raw.options)) {
-            const options = raw.options.map((option) => cleanText(option, 200)).filter(Boolean).slice(0, 6);
-            if (JSON.stringify(options) !== JSON.stringify(item.options)) {
+        const allowedBefore = item.allowOther;
+        if (raw.allowOther !== undefined) item.allowOther = raw.allowOther !== false;
+        // The index the agent recommended, in the list it sent; moved below if a choice is dropped.
+        let wanted = raw.recommended !== undefined ? raw.recommended : undefined;
+        // Choices as sent, or the stored ones when the free-text field has just been turned on.
+        const sent = Array.isArray(raw.options)
+            ? raw.options.map((option) => cleanText(option, 200))
+            : item.allowOther && !allowedBefore
+              ? item.options
+              : null;
+        if (sent) {
+            const kept = [];
+            const dropped = [];
+            sent.forEach((option, index) => {
+                // The board always has a free-text field ("その他") under the choices, so a choice
+                // that only says "other" is the same thing twice. Keep it only where there is no field.
+                const drop = !option || (item.allowOther && isOtherChoice(option));
+                if (wanted === index) wanted = drop ? null : kept.length;
+                if (!drop) kept.push(option);
+                else if (option) dropped.push(option);
+            });
+            const options = kept.slice(0, 6);
+            if (Number.isInteger(wanted) && wanted >= options.length) wanted = null;
+            const optionsChanged = JSON.stringify(options) !== JSON.stringify(item.options);
+            if (dropped.length && (created || optionsChanged)) {
+                warnings.push(`質問 "${id}" の選択肢から「${dropped.join("」「")}」を外しました。ボードには選択肢の下に「その他」の自由記述欄がいつもあるので、「その他」「どれでもない」のような選択肢を入れる必要はありません。`);
+            }
+            if (optionsChanged) {
                 item.options = options;
                 if (!created) reasked = true;
             }
         }
+        // A closed question asked anew under its id is a new question: show it again, instead of
+        // filing it with the answered ones where nobody looks. Its old answer was taken in already.
+        const wasClosed = item.closed;
+        if (reasked && wasClosed && raw.closed !== true) item.closed = false;
         if (reasked && item.answer) {
-            // An answer belongs to the question and the choices the person saw.
-            warnings.push(`質問 "${id}" の文面か選択肢が変わったので、付いていた回答を外しました。別のことを聞きたいときは、新しい id で出してください。`);
-            item.notice = "質問が変わったので、前の回答を外しました。";
+            if (!wasClosed) {
+                // An answer belongs to the question and the choices the person saw.
+                warnings.push(`質問 "${id}" の文面か選択肢が変わったので、付いていた回答を外しました。別のことを聞きたいときは、新しい id で出してください。`);
+                item.notice = "質問が変わったので、前の回答を外しました。";
+            } else {
+                item.notice = "";
+            }
             item.answer = null;
             item.sentKey = "";
         }
         if (raw.recommended !== undefined || reasked) {
-            const wanted = raw.recommended !== undefined ? raw.recommended : item.recommended;
+            if (wanted === undefined) wanted = item.recommended;
             item.recommended = Number.isInteger(wanted) && wanted >= 0 && wanted < item.options.length ? wanted : null;
         }
-        if (raw.allowOther !== undefined) item.allowOther = raw.allowOther !== false;
+        if ((created || reasked) && raw.closed !== true) askedQuestions.push(id);
         if (raw.closed !== undefined) {
             const closing = raw.closed === true && !item.closed;
             const unseen = closing && item.answer && answerKey(item.answer) !== (item.sentKey || "") && answerKey(item.answer) !== item.shownKey;
@@ -721,7 +767,7 @@ function applyUpdate(board, input) {
         if (entry.ref && !diagramIds.has(entry.ref)) warnings.push(`"${entry.id}" の ref "${entry.ref}" に一致する図がありません（全体扱いで表示します）。`);
     }
 
-    return { changed, changedDiagrams: [...changedDiagrams].filter((d) => board.diagrams.includes(d)), warnings };
+    return { changed, changedDiagrams: [...changedDiagrams].filter((d) => board.diagrams.includes(d)), askedQuestions, warnings };
 }
 
 // ---------- Handoff spec ----------
@@ -1269,9 +1315,10 @@ function buildPrompt(board, pending, comment, context) {
         "sudo-modeling スキルの手順で続けてください。",
         "1. 回答を決定として記録する（update_board の decisions）。確度は答え方で決める。言い切った回答は confirmed、「たぶん」「とりあえず」のような留保つきは hypothesis、「分からない」は unverified。by には、回答した人の名前が分かるときだけ名前を書き、分からなければ「ボードの回答」と書く。",
         "2. 影響する図・仮定・用語を更新し、回答済みの質問は closed: true にする。「違う」とされた仮定は、正しい内容が分かれば決定に残して remove する。分からなければ新しい質問にして、仮定は remove する。",
-        "3. 次の分かれ目（違っていたら作る範囲・データの形・業務のルールが変わるもの）だけを、図を指す選択式の質問にする（0〜3 問。なければ出さない）。細部は質問にせず、暫定値の一覧にする。前の暫定値の一覧で直されなかったものは、canvas.md の「ボードから回答が届いたとき」の 5 のとおり、その仮定に status: \"confirmed\" を送る。",
+        "3. 次の分かれ目（違っていたら作る範囲・データの形・業務のルールが変わるもの）だけを、図を指す選択式の質問にして、update_board の questions でボードに出す（0〜3 問。なければ出さない）。チャットにだけ書かない。新しい質問には、まだ使っていない id を付ける。選択肢に「その他」「どれでもない」は入れない（ボードに自由記述欄がある）。質問がないときは、stage.note に次に何をするかを書く。細部は質問にせず、暫定値の一覧にする。前の暫定値の一覧で直されなかったものは、canvas.md の「ボードから回答が届いたとき」の 5 のとおり、その仮定に status: \"confirmed\" を送る。",
+        "1〜3 は 1 回の update_board でまとめて送る。",
         "4. docs/model 配下のファイルも同じ内容に更新する。",
-        "チャットには、変わった点と次に見てほしい箇所だけを短く書いてください。",
+        "チャットには、変わった点と次に見てほしい箇所だけを短く書いてください。質問の全文はチャットに繰り返さないでください。",
     );
     return lines.join("\n");
 }
@@ -1532,7 +1579,7 @@ const sudoBoard = createCanvas({
         {
             name: "update_board",
             description:
-                "ボードをまとめて更新する（1 ループにつき 1 回が目安）。配列の各要素は id で追加または上書きされる。図は Mermaid のテキストで渡す。パネルが開いていれば描画結果（成功 / 記法エラー / パネルに収まったか）が render に返るので、エラーなら直して再送する。",
+                "ボードをまとめて更新する（1 ループにつき 1 回が目安）。配列の各要素は id で追加または上書きされる。図は Mermaid のテキストで渡す。パネルが開いていれば描画結果（成功 / 記法エラー / パネルに収まったか）が render に返るので、エラーなら直して再送する。ボードを使っているあいだは、人への質問はすべてここの questions で出す（チャットにだけ書かない）。",
             inputSchema: {
                 type: "object",
                 properties: {
@@ -1580,12 +1627,12 @@ const sudoBoard = createCanvas({
                             type: "object",
                             properties: {
                                 id: itemId,
-                                text: { type: "string", description: "質問文。図のどこについてかが分かるように書く。文面や選択肢を変えると、付いていた回答は外れる。" },
+                                text: { type: "string", description: "質問文。図のどこについてかが分かるように書く。文面や選択肢を変えると、付いていた回答は外れる。id は使い回さず、新しい質問には新しい id を付ける（閉じた質問の id で文面を変えて送ると、開き直して表示される）。" },
                                 ref: diagramRef,
-                                options: { type: "array", items: { type: "string" }, description: "選択肢（2〜4 個）。" },
+                                options: { type: "array", items: { type: "string" }, description: "選択肢（2〜4 個）。「その他（自由記述）」「どれでもない」のような選択肢は入れない。ボードには選択肢の下に「その他」の自由記述欄がいつもあり、送っても外される。" },
                                 recommended: { type: "integer", description: "推奨する選択肢の番号（0 始まり）。なければ省略。" },
                                 why: { type: "string", description: "推奨の理由、またはこの質問で何が決まるか。" },
-                                allowOther: { type: "boolean", description: "自由記述を許すか（既定 true）。" },
+                                allowOther: { type: "boolean", description: "選択肢の下に「その他」の自由記述欄を出すか（既定 true）。false にすると、選択肢からしか選べない。" },
                                 closed: { type: "boolean", description: "回答を反映し終えたら true にする。" },
                             },
                             required: ["id"],
@@ -1676,8 +1723,13 @@ const sudoBoard = createCanvas({
                     }
                 }
                 let render = null;
+                const watching = (clients.get(boardId)?.size || 0) > 0;
+                const justOpened = Date.now() - (openedAt.get(boardId) || 0) < PANEL_GRACE_MS;
+                if (result.askedQuestions.length && !watching && !justOpened) {
+                    // Questions on a board nobody has open are questions nobody sees.
+                    result.warnings.push(`質問（${result.askedQuestions.join("、")}）をボードに出しましたが、いまボードにつながっているパネルがありません。人はボードを見ていないかもしれません。sudo-board を同じ boardId で開き直してください。開けないときは、同じ質問をチャットにも書いてください。`);
+                }
                 if (result.changed || spec.changed || requestChanged) {
-                    const watching = (clients.get(boardId)?.size || 0) > 0;
                     const waits = watching ? result.changedDiagrams.map((diagram) => waitForRender(boardId, diagram)) : [];
                     touch(board);
                     setStatus(boardId, { state: "idle", message: "" });
@@ -1731,6 +1783,7 @@ const sudoBoard = createCanvas({
             void saveInstances();
         }
         const board = await loadBoard(boardId, cleanText(input.title, 120));
+        openedAt.set(boardId, Date.now());
         if (input.title && board.revision === 0 && board.title !== input.title) {
             board.title = cleanText(input.title, 120);
             scheduleSave(board);
