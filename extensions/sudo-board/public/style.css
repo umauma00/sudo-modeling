@@ -196,9 +196,13 @@ button, input, textarea { font: inherit; color: inherit; }
   align-items: stretch;
   padding: 0 8px;
   border-bottom: 1px solid var(--line);
-  overflow-x: auto;
-  scrollbar-width: none;
+  /* The four figure names need room. When the panel is too narrow for one row, the
+     glossary, summary and spec tabs move to a second row instead of scrolling out of sight. */
+  flex-wrap: wrap;
 }
+
+.sb-tab-group { display: flex; flex: none; }
+.sb-tab-group:last-child { margin-left: auto; }
 
 .sb-tab {
   position: relative;
@@ -218,7 +222,6 @@ button, input, textarea { font: inherit; color: inherit; }
 .sb-tab:hover { color: var(--ink); }
 .sb-tab[aria-selected="true"] { border-bottom-color: var(--ink); color: var(--ink); }
 
-.sb-tab.sb-kind { min-width: 54px; }
 .sb-tab .sb-letter { font-size: 15px; font-weight: 600; line-height: 1.3; }
 .sb-tab.sb-kind .sb-word { font-size: 11px; line-height: 1.3; }
 .sb-tab:not(.sb-kind) .sb-word { font-size: 13px; }
@@ -599,8 +602,16 @@ main[data-view="text"] > * { max-width: 672px; }
   .sb-terms td.sb-en { white-space: normal; overflow-wrap: anywhere; }
 }
 
+/* A narrow panel has no room for the four figure names on one line each: each name
+   wraps at its <wbr> (システム / 関連図) and nowhere else. */
+@media (max-width: 640px) {
+  .sb-tab.sb-kind { padding-left: 6px; padding-right: 6px; }
+  .sb-tab.sb-kind .sb-word { width: min-content; font-size: 10.5px; white-space: normal; word-break: keep-all; text-align: center; }
+  .sb-tab:not(.sb-kind) { padding-left: 7px; padding-right: 7px; }
+  .sb-tab-gap { min-width: 8px; }
+}
+
 @media (max-width: 400px) {
   .sb-top { flex-direction: column; gap: 2px; }
   .sb-tab { padding-left: 7px; padding-right: 7px; }
-  .sb-tab.sb-kind { min-width: 44px; }
 }

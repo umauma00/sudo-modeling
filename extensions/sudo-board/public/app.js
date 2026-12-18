@@ -9,13 +9,17 @@
   const boardId = params.get("board") || "default";
   const query = `board=${encodeURIComponent(boardId)}&t=${encodeURIComponent(params.get("t") || "")}`;
 
+  // The four figures of sudo modeling, in the order of the name: S, U, D, O.
+  // Each tab carries the figure's own name; `lines` is where the name may wrap on a narrow panel.
+  // The work itself goes O before D (the domain model is abstracted from examples), so the stage
+  // marker may sit on O while D is still empty.
   const KINDS = {
-    S: { word: "範囲", name: "システム関連図", hint: "誰が使い、何とつながるかを描く図です。" },
-    U: { word: "操作", name: "ユースケース図", hint: "誰がどんな操作をするかを描く図です。" },
-    O: { word: "具体例", name: "オブジェクト図", hint: "具体例でモデルを確かめる図です。" },
-    D: { word: "概念", name: "ドメインモデル図", hint: "概念とルールをまとめる図です。" },
+    S: { name: "システム関連図", lines: ["システム", "関連図"], hint: "開発するシステムと、使う人（アクター）・つながる外部システムを描き、作る範囲をそろえる図です。" },
+    U: { name: "ユースケース図", lines: ["ユース", "ケース図"], hint: "アクターごとに、システムを使って何をするか（ユースケース）を描く図です。" },
+    D: { name: "ドメインモデル図", lines: ["ドメイン", "モデル図"], hint: "業務の概念と関係を抽象的に描き、ルールと制約を書き出す図です。ここで決めた言葉が共通の言葉になります。" },
+    O: { name: "オブジェクト図", lines: ["オブジェクト", "図"], hint: "実際にありそうなデータで具体例を描き、ドメインモデル図に矛盾や漏れがないかを確かめる図です。" },
   };
-  const TABS = ["S", "U", "O", "D", "terms", "summary", "spec"];
+  const TABS = ["S", "U", "D", "O", "terms", "summary", "spec"];
   const TAB_LABEL = { terms: "用語", summary: "まとめ", spec: "仕様" };
   // Where the board should stand for each stage the agent reports.
   const STAGE_TAB = { review: "summary", handoff: "spec" };
@@ -947,7 +951,11 @@
         onclick: () => selectTab(tab),
       },
       kind
-        ? [h("span", { class: "sb-letter" }, tab, open ? h("span", { class: "sb-open-count", "aria-hidden": "true", text: `未${open}` }) : null), h("span", { class: "sb-word", text: kind.word })]
+        ? [
+            h("span", { class: "sb-letter" }, tab, open ? h("span", { class: "sb-open-count", "aria-hidden": "true", text: `未${open}` }) : null),
+            // A break opportunity between the two halves, so a narrow panel wraps the name there and nowhere else.
+            h("span", { class: "sb-word" }, kind.lines[0], h("wbr"), kind.lines[1]),
+          ]
         : h("span", { class: "sb-word", text: TAB_LABEL[tab] }),
       isHere ? h("span", { class: "sb-here", "aria-hidden": "true" }) : null,
     );
@@ -958,9 +966,10 @@
     const hadFocus = el.tabs.contains(document.activeElement);
     // The four figures are the working surface; glossary, summary and spec are records of it.
     el.tabs.replaceChildren(
-      ...TABS.filter((tab) => tab in KINDS).map((tab) => tabButton(tab, here)),
+      // Each set is kept together, so that on a very narrow panel the second set moves to a row of its own.
+      h("span", { class: "sb-tab-group", role: "none" }, ...TABS.filter((tab) => tab in KINDS).map((tab) => tabButton(tab, here))),
       h("span", { class: "sb-tab-gap", "aria-hidden": "true" }),
-      ...TABS.filter((tab) => !(tab in KINDS)).map((tab) => tabButton(tab, here)),
+      h("span", { class: "sb-tab-group", role: "none" }, ...TABS.filter((tab) => !(tab in KINDS)).map((tab) => tabButton(tab, here))),
     );
     if (hadFocus) document.getElementById(`tab-${activeTab}`)?.focus();
     el.main.setAttribute("aria-labelledby", `tab-${activeTab}`);

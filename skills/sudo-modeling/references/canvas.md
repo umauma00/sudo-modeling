@@ -45,7 +45,7 @@ canvas `sudo-board` を、次の入力で開く。
 | フィールド | 内容 |
 |---|---|
 | `title` | ボードの表示名 |
-| `stage` | `{ current, note }`。`current` は `S` / `U` / `O` / `D` / `review`（まとめ）/ `handoff`（引き渡し）。`note` は現在地を一言で（例: 具体例で揺さぶり中）。ボードは `current` のタブを自動で開く |
+| `stage` | `{ current, note }`。`current` は `S` / `U` / `O` / `D` / `review`（まとめ）/ `handoff`（引き渡し）。`note` は現在地を一言で（例: オブジェクト図の具体例で D を揺さぶり中）。ボードは `current` のタブを自動で開く。`current` は作業の順（O が D より先）で、タブは名前の順（S・U・D・O）に並ぶ |
 | `diagrams[]` | `{ id, kind, title, caption, mermaid, asIs }`。`kind` は `S` / `U` / `O` / `D`。`caption` には図の読み方か、この図で確かめたいことを書く。既存のコードから読んだ現状の図には `asIs: true` を付ける（ボードに「現状」と表示され、これからの案より先に並ぶ） |
 | `assumptions[]` | `{ id, text, ref, note, status }`。`ref` は対象の図の `id`。`note` は違った場合の影響。`status` は通常送らない（新規は `hypothesis` になる）。人がチャットで判定を伝えたときと、暫定値の一覧で人が直さなかったものを確定するときだけ送る（ボードには「チャットで反映」と出る）。暫定値は `text` を「暫定値: 」で始める（`dialogue.md` の「暫定値の一覧」）。人がボードで付けた、まだ送られていない判定と違う `status` は受け付けられず、`warnings` にその判定が出る。**`text` を変えると、付いていた判定は外れて仮説に戻る**（人にもボードでそう表示される） |
 | `questions[]` | `{ id, text, ref, options[], recommended, why, allowOther, closed }`。`recommended` は推奨する選択肢の番号（0 始まり）。`why` は推奨の理由か、この質問で何が決まるか。**`text` や `options` を変えると、付いていた回答は外れる**。まだ送られていない回答がある質問に `closed: true` を送ると、1 回目は閉じずに、その回答が `warnings` に出る。回答を反映してから、もう一度送る |

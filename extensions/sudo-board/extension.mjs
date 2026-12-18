@@ -79,7 +79,9 @@ function dataDir() {
 const boardsDir = () => join(dataDir(), "boards");
 const instancesFile = () => join(dataDir(), "instances.json");
 
-const KINDS = ["S", "U", "O", "D"];
+// The four figures of sudo modeling, in the order of the name. The stages below follow the work
+// instead: the domain model (D) is abstracted from examples (O), so O usually comes first.
+const KINDS = ["S", "U", "D", "O"];
 const STAGES = ["S", "U", "O", "D", "review", "handoff"];
 const ASSUMPTION_STATUS = ["hypothesis", "confirmed", "rejected"];
 const CONFIDENCE = ["confirmed", "hypothesis", "unverified"];
@@ -1506,7 +1508,7 @@ const sudoBoard = createCanvas({
     id: "sudo-board",
     displayName: "sudoボード",
     description:
-        "sudoモデリングの壁打ち用ボード。S（システム関連図）/ U（ユースケース図）/ O（オブジェクト図）/ D（ドメインモデル図）を Mermaid で表示し、AI が置いた仮定、図を指す選択式の質問、決定ログ、用語集、実装に渡す文字の仕様を並べる。ユーザーの回答と仕様の確定は、まとめてエージェントに返る。",
+        "sudoモデリングの壁打ち用ボード。S（システム関連図）/ U（ユースケース図）/ D（ドメインモデル図）/ O（オブジェクト図）を Mermaid で表示し、AI が置いた仮定、図を指す選択式の質問、決定ログ、用語集、実装に渡す文字の仕様を並べる。ユーザーの回答と仕様の確定は、まとめてエージェントに返る。",
     inputSchema: {
         type: "object",
         properties: {
@@ -1537,7 +1539,7 @@ const sudoBoard = createCanvas({
                     title: { type: "string", description: "ボードの表示名。" },
                     stage: {
                         type: "object",
-                        description: "いまの工程。current は S / U / O / D / review / handoff。note は一言の現在地（例: 具体例で揺さぶり中）。",
+                        description: "いまの工程。current は S / U / O / D / review / handoff。note は一言の現在地（例: オブジェクト図の具体例で D を揺さぶり中）。",
                         properties: { current: { type: "string", enum: STAGES }, note: { type: "string" } },
                     },
                     diagrams: {
