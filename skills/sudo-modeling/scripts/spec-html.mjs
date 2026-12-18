@@ -14,7 +14,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const GENERATOR = "sudo-modeling spec-html 2";
+const GENERATOR = "sudo-modeling spec-html 3";
 const MERMAID_CDN = "https://cdn.jsdelivr.net/npm/@mermaid-js/tiny@12.4.1/dist/mermaid.tiny.js";
 const MERMAID_SRI = "sha384-x9RSAz8mJeMvH9PLlc62l/dxoYhNFVxs+Mpv1tFWF6M0TfP4Os3TMf6OsdbUXe0x";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -182,22 +182,29 @@ function inline(s) {
   }).join("");
 }
 
+const CHECK = `<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+
+// 確度の表示。確認済みは目立たせず（チェックと根拠だけ）、仮置きと未確認だけを色の付いた札にする
 function tagHtml(tag, asis, from = null) {
   if (from) return `<span class="tag c-from"><span class="tag-refs">（${inline(from)}）</span></span>`;
   if (tag) {
     const L = LEVELS[tag.level];
-    return `<span class="tag ${L.cls}"><span class="tag-label">${L.label}</span>${tag.refs ? `<span class="tag-refs">${inline(tag.refs)}</span>` : ""}</span>`;
+    const refs = tag.refs ? `<span class="tag-refs">${inline(tag.refs)}</span>` : "";
+    if (tag.level === "confirmed") return `<span class="tag c-ok">${CHECK}<span class="tag-label">${L.label}</span>${refs}</span>`;
+    return `<span class="tag ${L.cls}"><span class="tag-label">${L.label}</span>${refs}</span>`;
   }
   if (asis) return `<span class="tag c-asis"><span class="tag-label">現状のまま</span></span>`;
   return "";
 }
+
+const isOpenTag = (tag) => tag && tag.level !== "confirmed";
 
 function levelCls(tag) { return tag ? LEVELS[tag.level].cls : ""; }
 
 // 確度の欄つきの 1 行。右の欄に確度を置く。
 function row(body, tag, asis, { id = null, extraCls = "", from = null } = {}) {
   const t = tagHtml(tag, asis, from);
-  return `<div class="row ${levelCls(tag)} ${t ? "has-tag" : ""} ${extraCls}"${id ? ` id="${id}"` : ""}><div class="row-body">${body}</div><div class="row-mark">${t}</div></div>`;
+  return `<div class="row ${levelCls(tag)} ${t ? "has-tag" : ""} ${extraCls}"${id ? ` id="${id}"` : ""}${isOpenTag(tag) ? " data-open" : ""}><div class="row-body">${body}</div><div class="row-mark">${t}</div></div>`;
 }
 
 function codes(it) {
@@ -216,7 +223,8 @@ function genericList(items, depth = 0, anchors = true) {
     const body = (p.id ? `<b class="rid">${p.id}</b> ${inline(p.text)}`
       : lm ? `<span class="lbl">${inline(lm[1])}</span>${inline(lm[2])}` : inline(p.text)) + codes(it);
     const kids = it.children.length ? genericList(it.children, Math.min(depth + 1, 2), anchors) : "";
-    const anchor = anchors && p.id && /^(R|UC|AC)\d/.test(p.id) ? p.id : null;
+    const anchor = typeof anchors === "string" ? (p.id ? anchors + p.id : null)
+      : anchors && p.id && /^(R|UC|AC)\d/.test(p.id) ? p.id : null;
     return `<li>${row(body, p.tag, p.asis, { id: anchor, from: p.from })}${kids}</li>`;
   }).join("")}</ul>`;
 }
@@ -377,9 +385,10 @@ function renderRules(blocks, coverage) {
     out.push(`<ol class="rules">${b.items.map((it) => {
       const p = parseLine(it.text);
       const cov = p.id ? coverage.get(p.id) : null;
+      const chips = (xs) => xs.map((x) => `<a class="chip" href="#${x}">${x}</a>`).join("");
       const covHtml = p.id ? `<span class="cov">${cov && cov.ac.size
-        ? `受入基準 ${[...cov.ac].map((x) => `<a class="ref" href="#${x}">${x}</a>`).join(" ")}`
-        : `<span class="cov-none">受入基準なし</span>`}${cov && cov.uc.size ? `<span class="cov-uc">場面 ${[...cov.uc].map((x) => `<a class="ref" href="#${x}">${x}</a>`).join(" ")}</span>` : ""}</span>` : "";
+        ? `<span class="cov-k">受入基準</span>${chips([...cov.ac])}`
+        : `<span class="cov-none">受入基準なし</span>`}${cov && cov.uc.size ? `<span class="cov-k">場面</span>${chips([...cov.uc])}` : ""}</span>` : "";
       const body = `${p.id ? `<b class="rid">${p.id}</b>` : ""}<span class="rule-text">${inline(p.text)}</span>${covHtml}`;
       return `<li>${row(body, p.tag, p.asis, { id: p.id, from: p.from })}${it.children.length ? genericList(it.children, 1) : ""}</li>`;
     }).join("")}</ol>`);
@@ -420,7 +429,7 @@ function renderUseCases(blocks, model, modelRel) {
     const sp = parseLine(s.text);
     const sys = isSystemStep(sp.text);
     const n = s.ordered ?? i + 1;
-    return `<div class="step ${sys ? "step-sys" : "step-actor"} ${levelCls(sp.tag)}" role="listitem"><span class="step-n">${n}</span><div class="step-body">${inline(sp.text)}${codes(s)}${tagHtml(sp.tag, sp.asis, sp.from)}${s.children.length ? genericList(s.children, 1) : ""}</div></div>`;
+    return `<div class="step ${sys ? "step-sys" : "step-actor"} ${levelCls(sp.tag)}" role="listitem"${isOpenTag(sp.tag) ? " data-open" : ""}><span class="step-n">${n}</span><div class="step-body">${inline(sp.text)}${codes(s)}${tagHtml(sp.tag, sp.asis, sp.from)}${s.children.length ? genericList(s.children, 1) : ""}</div></div>`;
   }).join("\n  ")}
 </div>${flow.rest ? `<p class="note">${inline(flow.rest)}</p>` : ""}${codes(flow.node)}`;
       }
@@ -449,7 +458,7 @@ function renderAcceptance(blocks, model, modelRel) {
       const part = (x, k, jp) => x ? `<div class="gwt-row"><dt><span class="gwt-k">${k}</span><span class="gwt-jp">${jp}</span></dt><dd>${inline(x.rest)}${under(x)}</dd></div>` : "";
       const usedAc = new Set([g, w, t].filter(Boolean).map((x) => x.node));
       const acOthers = it.children.filter((c) => !usedAc.has(c));
-      out.push(`<article class="ac ${levelCls(p.tag)}" id="${p.id}">
+      out.push(`<article class="ac ${levelCls(p.tag)}" id="${p.id}"${isOpenTag(p.tag) ? " data-open" : ""}>
   ${row(`<b class="rid">${p.id}</b>${p.text ? `<span>${inline(p.text)}</span>` : ""}`, p.tag, p.asis, { extraCls: "ac-head" })}
   <dl class="gwt">${part(g, "Given", "前提")}${part(w, "When", "操作")}${part(t, "Then", "結果")}</dl>${codes(it)}
   ${acOthers.length ? `<div class="ac-more">${genericList(acOthers, 1)}</div>` : ""}
@@ -507,7 +516,7 @@ function renderOpen(blocks) {
       const title = m ? m[1] : it.text;
       const sub = m && m[2] ? m[2] : "";
       const kind = /実装の前/.test(title) ? "open-before" : /仮定のまま/.test(title) ? "open-assume" : "open-other";
-      out.push(`<div class="open ${kind}"><h3>${inline(title)}</h3>${sub ? `<p class="open-sub">${inline(sub)}</p>` : ""}${it.children.length ? genericList(it.children, 0, false) : (m ? `<p class="note">なし</p>` : "")}${codes(it)}</div>`);
+      out.push(`<div class="open ${kind}"><h3>${inline(title)}</h3>${sub ? `<p class="open-sub">${inline(sub)}</p>` : ""}${it.children.length ? genericList(it.children, 0, "o-") : (m ? `<p class="note">なし</p>` : "")}${codes(it)}</div>`);
     }
   }
   return out.join("\n");
@@ -559,12 +568,13 @@ function summaryBar(counts) {
   const total = counts.confirmed + counts.hypothesis + counts.unverified;
   if (!total) return "";
   const seg = (k) => counts[k] ? `<span class="bar-seg ${LEVELS[k].cls}" style="flex-grow:${counts[k]}" title="${LEVELS[k].label} ${counts[k]} 件"></span>` : "";
-  const legend = (k) => `<li class="${LEVELS[k].cls}"><span class="sw" aria-hidden="true"></span>${LEVELS[k].label}<b>${counts[k]}</b></li>`;
-  return `<div class="tally" role="img" aria-label="確度の内訳: 確認済み ${counts.confirmed} 件、仮置き ${counts.hypothesis} 件、未確認 ${counts.unverified} 件">
-  <div class="bar">${seg("confirmed")}${seg("hypothesis")}${seg("unverified")}</div>
-  <ul class="tally-legend">${legend("confirmed")}${legend("hypothesis")}${legend("unverified")}</ul>
-  <p class="tally-note">確度の付いた行 ${total} 件の内訳。「未確定事項と仮定」の章からは、ほかの章にない項目（質問など）だけを数えている。</p>
-</div>`;
+  const legend = (k) => `<li class="${LEVELS[k].cls}"><span class="sw" aria-hidden="true"></span><span>${LEVELS[k].label}</span><b>${counts[k]}</b></li>`;
+  return `<section class="pn-block" aria-label="確度の内訳">
+  <h2 class="pn-h">確度の内訳<span class="n">${total} 行</span></h2>
+  <div class="bar" role="img" aria-label="確認済み ${counts.confirmed} 件、仮置き ${counts.hypothesis} 件、未確認 ${counts.unverified} 件">${seg("confirmed")}${seg("hypothesis")}${seg("unverified")}</div>
+  <ul class="legend">${legend("confirmed")}${legend("hypothesis")}${legend("unverified")}</ul>
+  <p class="pn-note">確度の付いた行の数。「未確定事項と仮定」の章からは、ほかの章にない項目（質問など）だけを数えている。左の目次の数は章ごとに数えるので、この章にはほかの章と重なる行も入る。</p>
+</section>`;
 }
 
 function reviewDigest(sections, coverage, ruleIds) {
@@ -577,7 +587,7 @@ function reviewDigest(sections, coverage, ruleIds) {
         const title = it.text.replace(/（.*）/, "").replace(/[:：]\s*$/, "");
         const ids = it.children.map((c) => {
           const p = parseLine(c.text);
-          return { head: p.id || "", text: p.text };
+          return { head: p.id || "", text: p.text, tag: p.tag };
         });
         groups.push({ title, ids });
       }
@@ -589,16 +599,22 @@ function reviewDigest(sections, coverage, ruleIds) {
   // 抜粋: 最初の文だけ、長ければ途中まで。全文は 10 章にある
   const clip = (t) => {
     const first = t.match(/^[^。]*。?/)[0];
-    const c = first.length > 60 ? first.slice(0, 58) + "…" : first;
+    const c = first.length > 64 ? first.slice(0, 62) + "…" : first;
     return c.length < t.length && !c.endsWith("…") ? c + "…" : c;
   };
-  const li = (x) => `<li>${x.head ? `<b class="rid">${KNOWN_IDS.has(x.head) ? `<a class="ref" href="#${x.head}">${x.head}</a>` : esc(x.head)}</b> ` : ""}${inline(clip(x.text))}</li>`;
-  return `<p class="digest-note">「実装の前に確かめること」と「仮定のまま実装すること」は、「${open ? `<a href="#s${open.num ?? ""}">${esc(open.title)}</a>` : "未確定事項と仮定"}」からの抜粋（各項目の最初の文）です。</p>
-<div class="digest">
-  <section class="dg dg-before"><h3>実装の前に確かめること<span class="n">${before ? before.ids.length : 0} 件</span></h3>${before && before.ids.length ? `<ul>${before.ids.map(li).join("")}</ul>` : `<p class="note">なし</p>`}</section>
-  <section class="dg dg-assume"><h3>仮定のまま実装すること<span class="n">${assume ? assume.ids.length : 0} 件</span></h3>${assume && assume.ids.length ? `<ul>${assume.ids.map(li).join("")}</ul>` : `<p class="note">なし</p>`}</section>
-  <section class="dg dg-noac"><h3>受入基準から参照されていないルール<span class="n">${noAc.length} 件</span></h3>${noAc.length ? `<p class="ids">${noAc.map((r) => `<a class="ref" href="#${r}">${r}</a>`).join(" ")}</p><p class="note">受入基準（AC）の根拠に挙がっていない R。場面（UC）の流れでは使われていることがある。</p>` : `<p class="note">なし。すべての R が、どれかの受入基準の根拠に挙がっている。</p>`}</section>
-</div>`;
+  const href = (x) => (KNOWN_IDS.has(x.head) ? `#${x.head}` : x.head ? `#o-${x.head}` : `#s${open?.num ?? ""}`);
+  const li = (x) => `<li><a class="pn-item ${levelCls(x.tag)}" href="${href(x)}">${x.head ? `<b class="rid">${esc(x.head)}</b>` : ""}<span>${inline(clip(x.text)).replace(/<a [^>]*>|<\/a>/g, "")}</span></a></li>`;
+  const block = (g, cls, title) => `<section class="pn-block ${cls}">
+  <h2 class="pn-h">${title}<span class="n">${g ? g.ids.length : 0} 件</span></h2>
+  ${g && g.ids.length ? `<ol class="pn-list">${g.ids.map(li).join("")}</ol>` : `<p class="pn-note">なし</p>`}
+</section>`;
+  return `${block(before, "pn-before", "実装の前に確かめること")}
+${block(assume, "pn-assume", "仮定のまま実装すること")}
+<section class="pn-block pn-noac">
+  <h2 class="pn-h">受入基準の根拠にないルール<span class="n">${noAc.length} 件</span></h2>
+  ${noAc.length ? `<p class="chips">${noAc.map((r) => `<a class="chip" href="#${r}">${r}</a>`).join("")}</p><p class="pn-note">どの受入基準（AC）の根拠にも挙がっていない R。場面（UC）の流れでは使われていることがある。</p>` : `<p class="pn-note">なし。すべての R が、どれかの受入基準の根拠に挙がっている。</p>`}
+</section>
+<p class="pn-note pn-foot">上の 2 つは「${open ? `<a href="#s${open.num ?? ""}">${esc(open.title)}</a>` : "未確定事項と仮定"}」の各項目の、最初の文の抜粋です。</p>`;
 }
 
 export function build(specText, { root, specRel, mermaidInline = null } = {}) {
@@ -629,7 +645,7 @@ export function build(specText, { root, specRel, mermaidInline = null } = {}) {
     let body;
     if (s.num === "0" && /読み方/.test(t)) {
       toc.push({ anchor, num: s.num, title: t });
-      sectionHtml.push(`<section class="sec sec-readme" id="${anchor}"><details><summary><h2><span class="sec-n">${s.num ?? ""}</span>${inline(t)}</h2><span class="hint">実装する側への指示。開いて読む</span></summary>${genericBlocks(blocks)}</details></section>`);
+      sectionHtml.push(`<section class="sec sec-readme" id="${anchor}"><details><summary><span class="sec-n">${s.num ?? ""}</span><span class="readme-t">${inline(t)}</span><span class="hint">実装する側への指示です。開くと読めます</span></summary>${genericBlocks(blocks)}</details></section>`);
       continue;
     }
     // 章は番号と見出しの両方が handoff.md のテンプレートと合うときだけ、専用の形で描く
@@ -645,8 +661,9 @@ export function build(specText, { root, specRel, mermaidInline = null } = {}) {
     else if (is("9", /^既存/)) body = renderExisting(blocks, model, modelRel);
     else if (is("10", /^未確定/)) body = renderOpen(blocks);
     else body = genericBlocks(blocks);
-    toc.push({ anchor, num: s.num, title: t });
-    sectionHtml.push(`<section class="sec" id="${anchor}"><h2><span class="sec-n">${s.num ?? ""}</span>${inline(t)}</h2>\n${body}\n</section>`);
+    const openN = (body.match(/ data-open[ >]/g) || []).length;
+    toc.push({ anchor, num: s.num, title: t, openN, unv: /class="(?:row|ac|step[^"]*) c-unv/.test(body) });
+    sectionHtml.push(`<section class="sec" id="${anchor}"><h2><span class="sec-n">${s.num ?? ""}</span><span class="sec-t">${inline(t)}</span>${openN ? `<span class="sec-open${/ data-open/.test(body) && /class="(?:row|ac|step[^"]*) c-unv/.test(body) ? " is-unv" : ""}">判断待ち ${openN}</span>` : ""}</h2>\n${body}\n</section>`);
   }
 
   const specHash = sha(specText.replace(/\r\n?/g, "\n"));
@@ -660,12 +677,15 @@ export function build(specText, { root, specRel, mermaidInline = null } = {}) {
     ? { ...b, items: b.items.filter((it) => !HEADER_KEYS.some((k) => new RegExp(`^${k}[:：]`).test(it.text))) } : b)
     .filter((b) => b.kind !== "list" || b.items.length);
   const meta = (k) => head[k] ? `<div><dt>${k}</dt><dd>${inline(head[k])}</dd></div>` : "";
+  const statusPill = confirmed
+    ? `<span class="status is-confirmed">${CHECK}${esc(status)}</span>`
+    : `<span class="status is-draft">${esc(status || "状態の記載なし")}</span>`;
 
   return `<!DOCTYPE html>
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=1280">
 <meta name="generator" content="${GENERATOR}">
 <meta name="sudo-spec-source" content="${esc(specRel || "")}">
 <meta name="sudo-spec-sha256" content="${specHash}">
@@ -677,39 +697,32 @@ ${CSS}
 </head>
 <body>
 <a class="skip" href="#main">本文へ</a>
-<div class="desk">
-<nav class="toc" aria-label="目次">
-  <details class="toc-d" open>
-  <summary class="toc-title">目次</summary>
-  <ol>
-    <li><a href="#review"><span class="toc-n"></span>レビューで見るところ</a></li>
-    ${toc.map((x) => `<li><a href="#${x.anchor}"><span class="toc-n">${x.num ?? ""}</span>${esc(x.title)}</a></li>`).join("\n    ")}
-  </ol>
-  </details>
-  <div class="toc-tools">
-    <label class="switch"><input type="checkbox" id="focus-toggle"> 確認済みの行を薄くする</label>
-  </div>
-</nav>
-<main class="sheet" id="main">
-<header class="cover">
-  <div class="cover-text">
-    <p class="kind">${esc(titleSub || "引き渡し仕様")}</p>
-    <h1>${esc(titleMain)}</h1>
-    <dl class="meta">${meta("版")}${meta("JIRA")}${meta("もとのモデル")}</dl>
-  </div>
-  <div class="approval ${confirmed ? "is-confirmed" : "is-draft"}" aria-label="状態と承認">
-    <div class="ap-cell"><span class="ap-k">状態</span><span class="ap-v">${esc(status || "（不明）")}</span></div>
-    <div class="ap-cell ap-stamp"><span class="ap-k">承認</span>${confirmed ? `<span class="stamp" aria-hidden="true">確定</span>` : ""}<span class="ap-v">${esc(head["承認"] || "（未承認）")}</span></div>
+<header class="topbar">
+  <p class="tb-title"><span class="tb-kind">${esc(titleSub || "引き渡し仕様")}</span>${esc(titleMain)}</p>
+  ${statusPill}
+  <div class="filter" role="radiogroup" aria-label="表示する行">
+    <label><input type="radio" name="view" value="all" checked><span>すべて</span></label>
+    <label><input type="radio" name="view" value="open"><span>判断待ちだけ</span></label>
   </div>
 </header>
+<div class="app">
+<nav class="nav" aria-label="目次">
+  <ol>
+    ${toc.map((x) => `<li${x.openN ? " data-open-sec" : ""}><a href="#${x.anchor}"><span class="nav-n">${x.num ?? ""}</span><span class="nav-t">${esc(x.title)}</span>${x.openN ? `<span class="nav-badge ${x.unv ? "c-unv" : "c-hyp"}" title="判断待ち ${x.openN} 件">${x.openN}</span>` : ""}</a></li>`).join("\n    ")}
+  </ol>
+</nav>
+<main id="main">
+<div class="main-inner">
+<header class="hero">
+  <p class="kind">${esc(titleSub || "引き渡し仕様")}</p>
+  <h1>${esc(titleMain)}</h1>
+  <dl class="meta">
+    <div><dt>状態</dt><dd>${statusPill}</dd></div>
+    ${meta("承認")}${meta("版")}${meta("JIRA")}${meta("もとのモデル")}
+  </dl>
+  <p class="hero-guide">決まっていない行にだけ色が付いています。<span class="tag c-hyp"><span class="tag-label">仮置き</span></span>は人が確かめていない仮定、<span class="tag c-unv"><span class="tag-label">未確認</span></span>はまだ誰にも聞いていないことです。確認済みの行は、右端の ${CHECK} と根拠の ID だけを出しています。</p>
+</header>
 ${preface.length ? `<div class="preface">${genericBlocks(preface)}</div>` : ""}
-
-<section class="sec sec-review" id="review">
-  <h2>レビューで見るところ</h2>
-  <p class="lede">行ごとに、確度を書いています（広い画面では右の欄）。<span class="c-hyp inline-mark">仮置き</span>と<span class="c-unv inline-mark">未確認</span>の行が、人の判断を待っているところです。</p>
-  ${summaryBar(counts)}
-  ${reviewDigest(doc.sections, coverage, ruleIds)}
-</section>
 
 ${sectionHtml.join("\n\n")}
 
@@ -718,7 +731,12 @@ ${sectionHtml.join("\n\n")}
   <p>直すときは、このページではなくモデルと spec.md を直し、このページを作り直してください。spec.md の SHA-256: <code>${specHash.slice(0, 12)}</code></p>
   <p class="no-mermaid-note">図を描けませんでした。Mermaid を読み込めなかったため、図のもとの記述をそのまま表示しています。ネットワークにつながった状態で開くか、<code>--inline-mermaid</code> を付けて作り直してください。</p>
 </footer>
+</div>
 </main>
+<aside class="panel" id="review" aria-label="レビューで見るところ">
+  ${summaryBar(counts)}
+  ${reviewDigest(doc.sections, coverage, ruleIds)}
+</aside>
 </div>
 ${mermaidTag}
 <script>
@@ -733,299 +751,326 @@ ${CLIENT_JS}
 
 const CSS = String.raw`
 :root {
-  --desk: #E7EAE8;
+  --ink: #16202E;
+  --ink-2: #5A6573;
+  --ink-3: #9AA3AE;
+  --line: #DCE1E7;
+  --line-2: #EDF0F3;
   --paper: #FFFFFF;
-  --ink: #1E2328;
-  --ink-2: #5C646B;
-  --rule: #D3D8DA;
-  --rule-2: #EEF0F0;
+  --side: #F6F7F9;
+  --fig: #F7F8FA;
   --ok: #2E8259;
   --hyp: #2457A6;
-  --hyp-tint: #EEF3FB;
+  --hyp-bg: #EEF3FB;
   --unv: #C62A2F;
-  --unv-tint: #FCEEEE;
-  --sans: "BIZ UDPGothic", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic UI", "Meiryo", sans-serif;
-  --serif: "BIZ UDPMincho", "Hiragino Mincho ProN", "Noto Serif JP", "Yu Mincho", "YuMincho", serif;
-  --mark-w: 10.5rem;
+  --unv-bg: #FCEEEE;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Noto Sans CJK JP", "BIZ UDPGothic", "Yu Gothic UI", "Meiryo", sans-serif;
+  --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --top: 56px;
 }
 * { box-sizing: border-box; }
-html { scroll-behavior: smooth; scroll-padding-top: 1.5rem; }
-@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { transition: none !important; } }
-body { margin: 0; background: var(--desk); color: var(--ink); font-family: var(--sans); font-size: 16px; line-height: 1.8; font-feature-settings: "palt" 0; -webkit-text-size-adjust: 100%; }
+html { scroll-padding-top: calc(var(--top) + 20px); }
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+body { margin: 0; min-width: 1200px; background: var(--paper); color: var(--ink); font-family: var(--sans); font-size: 15.5px; line-height: 1.85; font-feature-settings: "palt" 0; }
 a { color: inherit; }
-a:focus-visible, summary:focus-visible, input:focus-visible { outline: 3px solid var(--hyp); outline-offset: 2px; border-radius: 2px; }
-code { font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; font-size: .88em; background: var(--rule-2); padding: .05em .35em; border-radius: 3px; }
+:focus-visible { outline: 2px solid var(--hyp); outline-offset: 2px; border-radius: 4px; }
+code { font-family: var(--mono); font-size: .86em; background: var(--line-2); padding: .1em .4em; border-radius: 4px; }
 .skip { position: absolute; left: -999px; }
-.skip:focus { left: 1rem; top: 1rem; background: var(--paper); padding: .5rem 1rem; z-index: 10; }
+.skip:focus { left: 1rem; top: .5rem; background: var(--paper); padding: .4rem .9rem; z-index: 20; }
+.ico { width: 1em; height: 1em; flex: none; }
+.sr, .tag.c-ok .tag-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-.desk { display: grid; grid-template-columns: 15rem minmax(0, 1fr); gap: 2rem; max-width: 76rem; margin: 0 auto; padding: 2rem 1.5rem 4rem; }
-.toc { position: sticky; top: 1.5rem; align-self: start; max-height: calc(100vh - 3rem); overflow: auto; font-size: .875rem; line-height: 1.5; }
-.toc-title { font-family: var(--serif); font-size: 1rem; margin: 0 0 .5rem; list-style: none; }
-.toc-title::-webkit-details-marker { display: none; }
-@media (min-width: 1081px) { .toc-title { pointer-events: none; } }
-.toc ol { list-style: none; margin: 0; padding: 0; }
-.toc li a { display: grid; grid-template-columns: 1.6rem 1fr; padding: .3rem .4rem; text-decoration: none; color: var(--ink-2); border-radius: 4px; }
-.toc li a:hover { background: var(--paper); color: var(--ink); }
-.toc-n { font-variant-numeric: tabular-nums; }
-.toc-tools { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--rule); }
-.switch { display: flex; gap: .5rem; align-items: center; cursor: pointer; color: var(--ink); }
-.switch input { width: 1.1rem; height: 1.1rem; accent-color: var(--ink); }
+/* 上の帯: 題名、状態、表示の切り替え */
+.topbar { position: sticky; top: 0; z-index: 10; height: var(--top); display: flex; align-items: center; gap: 1.25rem; padding: 0 1.5rem; background: rgba(255, 255, 255, .94); backdrop-filter: saturate(1.4) blur(8px); border-bottom: 1px solid var(--line); }
+.tb-title { margin: 0; font-weight: 700; font-size: .95rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tb-kind { font-weight: 400; color: var(--ink-2); margin-right: .75rem; }
+.filter { margin-left: auto; display: inline-flex; padding: 3px; background: var(--side); border: 1px solid var(--line); border-radius: 8px; }
+.filter label { position: relative; cursor: pointer; }
+.filter input { position: absolute; opacity: 0; inset: 0; cursor: pointer; }
+.filter span { display: block; padding: .2rem .9rem; font-size: .85rem; border-radius: 6px; color: var(--ink-2); }
+.filter input:checked + span { background: var(--paper); color: var(--ink); font-weight: 700; box-shadow: 0 0 0 1px var(--line); }
+.filter input:focus-visible + span { outline: 2px solid var(--hyp); outline-offset: 1px; }
 
-.sheet { background: var(--paper); padding: 3.5rem 4rem 3rem; border: 1px solid var(--rule); min-width: 0; }
+.status { display: inline-flex; align-items: center; gap: .35rem; padding: .1rem .7rem; border-radius: 999px; font-size: .85rem; font-weight: 700; line-height: 1.6; white-space: nowrap; }
+.status.is-confirmed { color: var(--ok); background: #E9F4EE; }
+.status.is-draft { color: var(--ink); border: 1px dashed var(--ink-2); }
 
-.cover { display: grid; grid-template-columns: minmax(0, 1fr) 13.5rem; gap: 2rem; align-items: start; padding-bottom: 2rem; border-bottom: 2px solid var(--ink); }
-.kind { margin: 0 0 .4rem; color: var(--ink-2); font-size: .95rem; }
-h1 { word-break: auto-phrase; text-wrap: balance; font-family: var(--serif); font-weight: 700; font-size: clamp(1.75rem, 1.2rem + 2vw, 2.6rem); line-height: 1.35; margin: 0 0 1.25rem; letter-spacing: .02em; }
-.meta { display: flex; flex-wrap: wrap; gap: .25rem 1.75rem; margin: 0; font-size: .9rem; }
-.meta div { display: flex; gap: .6rem; }
-.meta dt { color: var(--ink-2); }
-.meta dd { margin: 0; }
+/* 3 列: 目次、本文、レビューの手がかり */
+.app { display: grid; grid-template-columns: 15.5rem minmax(0, 1fr) 21rem; align-items: start; }
+.nav, .panel { position: sticky; top: var(--top); height: calc(100vh - var(--top)); overflow-y: auto; background: var(--side); }
+.nav { border-right: 1px solid var(--line); padding: 1.5rem .75rem; }
+.panel { border-left: 1px solid var(--line); padding: 1.5rem 1.25rem 2rem; }
 
-.approval { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--ink); }
-.ap-cell { display: grid; grid-template-rows: auto 1fr; min-height: 7rem; }
-.ap-cell + .ap-cell { border-left: 1px solid var(--ink); }
-.ap-k { text-align: center; font-size: .8rem; border-bottom: 1px solid var(--ink); padding: .15rem 0; }
-.ap-v { display: grid; place-items: center; padding: .5rem; text-align: center; font-size: .85rem; line-height: 1.4; }
-.is-draft .ap-cell:first-child .ap-v { font-family: var(--serif); font-size: 1.15rem; }
-.is-draft .ap-stamp .ap-v { color: var(--ink-2); }
-.stamp { justify-self: center; align-self: center; margin-top: .4rem; transform: rotate(-8deg); width: 3.9rem; height: 3.9rem; border: 3px solid var(--unv); border-radius: 50%; color: var(--unv); display: grid; place-items: center; font-family: var(--serif); font-weight: 700; font-size: 1.1rem; opacity: .9; }
-.is-confirmed .ap-stamp .ap-v { align-self: end; font-size: .72rem; color: var(--ink-2); padding: 0 .3rem .3rem; }
-.is-confirmed .ap-stamp { grid-template-rows: auto 1fr auto; }
+.nav ol { list-style: none; margin: 0; padding: 0; }
+.nav a { display: grid; grid-template-columns: 1.75rem minmax(0, 1fr) auto; align-items: baseline; gap: .25rem; padding: .4rem .6rem; border-radius: 6px; text-decoration: none; color: var(--ink-2); font-size: .9rem; line-height: 1.5; }
+.nav a:hover { background: var(--paper); color: var(--ink); }
+.nav a.is-current { background: var(--paper); color: var(--ink); font-weight: 700; box-shadow: inset 3px 0 0 var(--ink); }
+.nav-n { font-variant-numeric: tabular-nums; color: var(--ink-2); font-weight: 400; }
+.nav-badge { min-width: 1.4rem; padding: 0 .4rem; border-radius: 999px; font-size: .75rem; font-weight: 700; text-align: center; color: #fff; }
+.nav-badge.c-hyp { background: var(--hyp); }
+.nav-badge.c-unv { background: var(--unv); }
 
-.sec { margin-top: 3rem; }
-.sec h2 { font-family: var(--serif); font-weight: 700; font-size: 1.45rem; line-height: 1.4; margin: 0 0 1.25rem; padding-bottom: .5rem; border-bottom: 1px solid var(--rule); display: flex; gap: .9rem; align-items: baseline; }
-.sec-n { font-family: var(--sans); font-size: 1rem; color: var(--ink-2); font-variant-numeric: tabular-nums; min-width: 1.2rem; }
-.sec h3 { font-size: 1.05rem; margin: 1.75rem 0 .5rem; }
-.sec h4 { font-size: .95rem; margin: 1rem 0 .25rem; }
+main { min-width: 0; padding: 3.5rem 3.5rem 5rem; }
+.main-inner { max-width: 52rem; margin: 0 auto; }
+
+/* 表紙 */
+.hero { padding-bottom: 2.25rem; border-bottom: 1px solid var(--line); }
+.kind { margin: 0 0 .5rem; color: var(--ink-2); font-size: .95rem; }
+h1 { margin: 0 0 1.5rem; font-size: 2.15rem; line-height: 1.35; font-weight: 800; letter-spacing: .01em; word-break: auto-phrase; text-wrap: balance; }
+.meta { display: grid; grid-template-columns: repeat(auto-fill, minmax(12rem, max-content)); gap: .75rem 2.5rem; margin: 0; }
+.meta div { display: flex; flex-direction: column; gap: .1rem; }
+.meta dt { font-size: .8rem; color: var(--ink-2); }
+.meta dd { margin: 0; font-size: .95rem; }
+.hero-guide { margin: 1.75rem 0 0; max-width: 44rem; color: var(--ink-2); font-size: .92rem; line-height: 1.9; }
+.hero-guide .tag { vertical-align: .05em; margin: 0 .15rem; }
+.hero-guide .ico { color: var(--ok); vertical-align: -.15em; }
+
+/* 章 */
+.sec { padding-top: 3.25rem; }
+.sec h2 { display: flex; align-items: center; gap: .85rem; margin: 0 0 1.5rem; font-size: 1.45rem; line-height: 1.4; font-weight: 800; }
+.sec-n { display: inline-grid; place-items: center; min-width: 2rem; height: 2rem; padding: 0 .4rem; border-radius: 7px; background: var(--ink); color: #fff; font-size: .95rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.sec-open { margin-left: auto; font-size: .8rem; font-weight: 700; color: var(--hyp); background: var(--hyp-bg); border-radius: 999px; padding: .1rem .7rem; }
+.sec-open.is-unv { color: var(--unv); background: var(--unv-bg); }
+.sec h3 { font-size: 1.05rem; font-weight: 700; margin: 2rem 0 .6rem; }
+.sec h4 { font-size: .9rem; margin: 1.25rem 0 .5rem; color: var(--ink-2); font-weight: 700; }
 .note { color: var(--ink-2); margin: .5rem 0; }
-.lede { margin: 0 0 1.25rem; max-width: 46rem; }
-.purpose { font-family: var(--serif); font-size: 1.2rem; line-height: 1.9; margin: 0 0 1.5rem; max-width: 44rem; }
+.purpose { font-size: 1.2rem; line-height: 1.9; margin: 0 0 2rem; max-width: 42rem; font-weight: 500; }
 
-/* 確度の欄。右に寄せた細い欄に、行ごとの確度を置く */
-.row { display: grid; grid-template-columns: minmax(0, 1fr) var(--mark-w); gap: 1.25rem; align-items: baseline; padding: .35rem 0; transition: opacity .15s; }
+.sec-readme { padding-top: 2.5rem; }
+.sec-readme details { border: 1px solid var(--line); border-radius: 10px; }
+.sec-readme summary { display: flex; align-items: center; gap: .85rem; padding: .8rem 1rem; cursor: pointer; list-style: none; }
+.sec-readme summary::-webkit-details-marker { display: none; }
+.sec-readme .sec-n { background: var(--ink-2); }
+.readme-t { font-weight: 700; }
+.sec-readme .hint { margin-left: auto; color: var(--ink-2); font-size: .85rem; }
+.sec-readme details[open] .hint { display: none; }
+.sec-readme details > ul { padding: 0 1.25rem 1rem; }
+
+/* 行。右端に確度 */
+.row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1.5rem; align-items: baseline; padding: .55rem .75rem; margin: 0 -.75rem; border-radius: 6px; }
 .row-body { min-width: 0; }
-.row-mark { border-left: 1px solid var(--rule); padding-left: .75rem; min-height: 1.2em; font-size: .8rem; line-height: 1.5; }
-.tag { display: inline-flex; flex-wrap: wrap; gap: .15rem .45rem; align-items: baseline; }
-.tag-label { font-weight: 700; }
-.tag-refs { color: var(--ink-2); }
-.c-ok .tag-label, .tag.c-ok .tag-label { color: var(--ok); }
-.row.c-hyp > .row-body:not(:has(.rule-text)), .row.c-hyp .rule-text { text-decoration: underline dashed var(--hyp); text-decoration-thickness: 1.5px; text-underline-offset: .35em; }
-.tag.c-hyp .tag-label { color: var(--hyp); }
-.tag.c-hyp .tag-label::before { content: ""; display: inline-block; width: .9rem; border-top: 2px dashed var(--hyp); margin-right: .35rem; vertical-align: .3em; }
-.row.c-unv > .row-body:not(:has(.rule-text)), .row.c-unv .rule-text { text-decoration: underline wavy var(--unv); text-decoration-thickness: 1.5px; text-underline-offset: .35em; }
-.tag.c-unv .tag-label { color: var(--unv); }
-.tag.c-unv .tag-label::before { content: "？"; display: inline-grid; place-items: center; width: 1.1rem; height: 1.1rem; border: 1.5px solid var(--unv); border-radius: 50%; font-size: .7rem; margin-right: .3rem; }
-.tag.c-asis .tag-label, .tag.c-from .tag-label { color: var(--ink-2); font-weight: 400; }
-.tag.c-from .tag-refs { color: var(--ink); }
-.row:not(.has-tag) > .row-mark { border-left-color: transparent; }
-.inline-mark { font-weight: 700; }
-.inline-mark.c-hyp { color: var(--hyp); }
-.inline-mark.c-unv { color: var(--unv); }
-.lbl { font-weight: 700; margin-right: .6rem; }
-.rid { font-weight: 700; font-variant-numeric: tabular-nums; margin-right: .5rem; }
-a.ref { text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: .2em; }
-a.ref:hover { text-decoration-color: currentColor; }
-:target { scroll-margin-top: 1.5rem; }
-.row:target, li:has(> .row:target), .uc:target, .ac:target { animation: flash 1.6s ease-out; }
-@keyframes flash { from { background: #FFF4C2; } to { background: transparent; } }
+.row-mark { text-align: right; white-space: nowrap; font-size: .8rem; }
+.row.c-hyp { background: var(--hyp-bg); box-shadow: inset 3px 0 0 var(--hyp); }
+.row.c-unv { background: var(--unv-bg); box-shadow: inset 3px 0 0 var(--unv); }
 
-body.focus-open .row.c-ok, body.focus-open .row:not(.has-tag), body.focus-open .step.c-ok, body.focus-open .ac.c-ok, body.focus-open .scope-out { opacity: .45; }
+.tag { display: inline-flex; align-items: center; gap: .35rem; line-height: 1.5; }
+.tag-refs { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.tag.c-ok { color: var(--ok); }
+.tag.c-ok .tag-refs { color: var(--ink-2); }
+.tag.c-hyp, .tag.c-unv { padding: .05rem .6rem; border-radius: 999px; font-weight: 700; background: var(--paper); }
+.tag.c-hyp { color: var(--hyp); border: 1.5px dashed var(--hyp); }
+.tag.c-unv { color: var(--unv); border: 1.5px solid var(--unv); }
+.tag.c-hyp .tag-refs, .tag.c-unv .tag-refs { font-weight: 400; color: inherit; }
+.tag.c-unv .tag-label::before { content: "?"; display: inline-grid; place-items: center; width: 1.05rem; height: 1.05rem; margin-right: .3rem; border-radius: 50%; background: var(--unv); color: #fff; font-size: .7rem; vertical-align: .08em; }
+.tag.c-asis, .tag.c-from { color: var(--ink-2); }
+.rid { font-weight: 700; font-variant-numeric: tabular-nums; margin-right: .6rem; }
+.lbl { font-weight: 700; margin-right: .5rem; }
+a.ref { text-decoration: underline; text-decoration-color: var(--ink-3); text-underline-offset: .2em; }
+a.ref:hover { text-decoration-color: var(--ink); }
+.row:target, .uc:target, .ac:target { animation: flash 1.8s ease-out; }
+@keyframes flash { 0%, 30% { background: #FFF2B8; } 100% { background: transparent; } }
+@media (prefers-reduced-motion: reduce) { .row:target, .uc:target, .ac:target { animation: none; outline: 2px solid #E3C44A; } }
 
-ul.list, ol.rules { list-style: none; margin: 0; padding: 0; }
-ul.list > li { position: relative; }
-ul.list.d0 > li > .row > .row-body { padding-left: 1.1rem; position: relative; }
-ul.list.d0 > li > .row > .row-body::before { content: ""; position: absolute; left: .2rem; top: .85em; width: .35rem; height: .35rem; background: var(--ink-2); border-radius: 50%; }
-ul.list.d1, ul.list.d2 { margin-left: 1.1rem; padding-left: .9rem; border-left: 1px solid var(--rule-2); }
-ul.list.d1 .row, ul.list.d2 .row { padding: .15rem 0; font-size: .95rem; }
+ul.list { list-style: none; margin: 0; padding: 0; }
+ul.list.d0 > li > .row > .row-body { position: relative; padding-left: 1.1rem; }
+ul.list.d0 > li > .row > .row-body::before { content: ""; position: absolute; left: .15rem; top: .8em; width: .4rem; height: .4rem; border-radius: 50%; background: var(--ink-3); }
+ul.list.d1, ul.list.d2 { margin: 0 0 .25rem 1.1rem; padding-left: 1rem; border-left: 2px solid var(--line-2); }
+ul.list.d1 .row, ul.list.d2 .row { padding-top: .3rem; padding-bottom: .3rem; font-size: .95rem; }
 
-.scopes { display: grid; grid-template-columns: 1fr; gap: 1.25rem; }
-.scope h3 { margin: 0 0 .25rem; font-size: 1rem; }
-.scope-out h3 { color: var(--ink-2); }
+.chip { display: inline-block; padding: 0 .5rem; border: 1px solid var(--line); border-radius: 5px; background: var(--paper); font-size: .78rem; line-height: 1.6; font-weight: 700; font-variant-numeric: tabular-nums; text-decoration: none; color: var(--ink); }
+.chip:hover { border-color: var(--ink); }
+.chips { display: flex; flex-wrap: wrap; gap: .35rem; margin: .25rem 0 .5rem; }
+
+/* 目的と範囲 */
+.scopes { display: grid; grid-template-columns: 1fr 1fr; gap: 2.5rem; }
+.scope h3 { margin: 0 0 .5rem; padding-top: .75rem; border-top: 3px solid var(--ink); font-size: 1rem; }
+.scope-out h3 { border-top-color: var(--line); color: var(--ink-2); }
 .scope-out .row-body { color: var(--ink-2); }
 
-ol.rules > li { border-top: 1px solid var(--rule-2); }
-ol.rules > li:last-child { border-bottom: 1px solid var(--rule-2); }
-ol.rules .row { padding: .6rem 0; }
-ol.rules .row-body { display: grid; grid-template-columns: 2.8rem minmax(0, 1fr); column-gap: .25rem; }
-ol.rules .rid { margin: 0; }
+/* ルール */
+ol.rules { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+ol.rules > li { border-bottom: 1px solid var(--line-2); }
+ol.rules .row { padding-top: .9rem; padding-bottom: .9rem; }
+ol.rules .row-body { display: grid; grid-template-columns: 3.4rem minmax(0, 1fr); }
+ol.rules .rid { margin: 0; font-size: 1rem; }
 .rule-text { grid-column: 2; }
-.cov { grid-column: 2; display: flex; flex-wrap: wrap; gap: .1rem 1rem; font-size: .8rem; color: var(--ink-2); margin-top: .15rem; }
-.cov .ref { margin-left: .25rem; }
-.cov-none { color: var(--ink-2); border-bottom: 1px dotted var(--ink-2); }
+.cov { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; margin-top: .4rem; }
+.cov-k { font-size: .78rem; color: var(--ink-2); margin-right: .1rem; }
+.cov-k ~ .cov-k { margin-left: .9rem; }
+.cov-none { font-size: .78rem; font-weight: 700; color: var(--ink-2); border: 1px dashed var(--ink-3); border-radius: 5px; padding: 0 .5rem; }
 
+/* 表 */
 .table-wrap { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; font-size: .93rem; }
-th, td { text-align: left; vertical-align: top; padding: .55rem .75rem .55rem 0; border-bottom: 1px solid var(--rule); }
-thead th { font-weight: 400; color: var(--ink-2); font-size: .82rem; border-bottom: 1px solid var(--ink); }
-.glossary th[scope="row"] { white-space: nowrap; font-weight: 700; }
-.glossary td.en { white-space: nowrap; }
-.glossary .pending { display: block; color: var(--hyp); font-size: .78rem; }
-.glossary .avoid s { color: var(--ink-2); text-decoration-color: var(--unv); margin-right: .5rem; white-space: nowrap; display: inline-block; }
+th, td { text-align: left; vertical-align: top; padding: .7rem 1rem .7rem 0; border-bottom: 1px solid var(--line-2); }
+thead th { font-size: .8rem; font-weight: 700; color: var(--ink-2); border-bottom: 1px solid var(--ink); padding-top: 0; }
+.glossary th[scope="row"] { white-space: nowrap; font-weight: 700; font-size: 1rem; }
+.glossary td.en { white-space: nowrap; color: var(--ink-2); }
+.glossary .pending { display: block; color: var(--hyp); font-size: .78rem; font-weight: 700; }
+.glossary .avoid s { display: inline-block; margin: 0 .5rem .1rem 0; white-space: nowrap; color: var(--ink-2); text-decoration-color: var(--unv); text-decoration-thickness: 1.5px; }
 .diff td:first-child { color: var(--ink-2); width: 45%; }
+.diff td + td { font-weight: 500; }
 
-.fig { margin: 1.25rem 0 2rem; }
-.diagram { border: 1px solid var(--rule); padding: 1.25rem; overflow-x: auto; display: flex; justify-content: center; background: var(--paper); }
-.diagram > .svg { flex: 1 1 auto; width: 100%; display: flex; justify-content: center; }
+/* 図 */
+.fig { margin: 0 0 2.25rem; }
+.diagram { display: flex; justify-content: center; overflow-x: auto; padding: 2rem; background: var(--fig); border: 1px solid var(--line-2); border-radius: 12px; }
+.diagram > .svg { flex: 1 1 auto; display: flex; justify-content: center; }
 .diagram svg { height: auto; }
-.mermaid-src { margin: 0; white-space: pre; font-size: .8rem; color: var(--ink-2); }
+.mermaid-src { margin: 0; white-space: pre; font-family: var(--mono); font-size: .8rem; color: var(--ink-2); }
 .diagram.is-drawn .mermaid-src { display: none; }
-figcaption { display: flex; flex-wrap: wrap; gap: .2rem 1rem; font-size: .85rem; margin-top: .5rem; color: var(--ink); }
+figcaption { display: flex; flex-wrap: wrap; gap: .2rem 1rem; margin-top: .6rem; font-size: .85rem; }
 .fig-n { font-weight: 700; }
 .fig-src { color: var(--ink-2); }
-.fig-small .diagram { padding: .75rem; }
+.fig-small .diagram { padding: 1.25rem; }
 .compare { display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem; align-items: start; }
 .compare .fig { margin: 1rem 0; }
+details.more { margin: 1.75rem 0; border: 1px solid var(--line); border-radius: 10px; padding: 0 1rem; }
+details.more > summary { cursor: pointer; padding: .8rem 0; font-weight: 700; }
+details.more[open] > summary { border-bottom: 1px solid var(--line-2); margin-bottom: 1rem; }
 
-details.more { margin: 1.5rem 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
-details.more > summary { cursor: pointer; padding: .75rem 0; font-weight: 700; }
-details.more[open] > summary { border-bottom: 1px dotted var(--rule); }
-
-.uc { margin: 1.5rem 0 2.25rem; }
-.uc-head .row { padding: 0 0 .5rem; border-bottom: 1px solid var(--ink); }
-.uc-head .row-body { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .75rem; }
-.uc-name { font-weight: 700; font-size: 1.1rem; }
-.uc-actor { font-size: .85rem; border: 1px solid var(--ink-2); border-radius: 999px; padding: 0 .6rem; color: var(--ink-2); }
+/* ユースケース: 人とシステムの 2 本のレーン */
+.uc { margin: 0 0 3rem; }
+.uc-head .row { padding-bottom: .75rem; border-bottom: 2px solid var(--ink); border-radius: 0; }
+.uc-head .row.c-hyp, .uc-head .row.c-unv { border-radius: 6px 6px 0 0; }
+.uc-head .row-body { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem .75rem; }
+.uc-head .rid { font-size: 1.05rem; margin: 0; }
+.uc-name { font-weight: 800; font-size: 1.2rem; }
+.uc-actor { font-size: .8rem; font-weight: 700; padding: 0 .6rem; border-radius: 999px; background: var(--line-2); }
 .uc-note { flex-basis: 100%; font-size: .9rem; color: var(--ink-2); }
-.uc-pre { margin: .75rem 0; }
-.k { display: inline-block; color: var(--ink-2); font-size: .85rem; margin-right: .75rem; }
+.uc-pre { margin: .9rem 0; }
+.k { display: inline-block; margin-right: .75rem; font-size: .8rem; font-weight: 700; color: var(--ink-2); }
+.flow-title { margin-top: 1.25rem; }
+.flow { position: relative; display: grid; grid-template-columns: 1fr 1fr; column-gap: 1.5rem; row-gap: .6rem; margin: .5rem 0 1.25rem; }
+.flow::before { content: ""; position: absolute; top: 2rem; bottom: 0; left: 50%; border-left: 1px dashed var(--ink-3); }
+.lane-head { font-size: .8rem; font-weight: 700; color: var(--ink-2); padding-bottom: .35rem; border-bottom: 1px solid var(--line); }
+.step { position: relative; display: grid; grid-template-columns: 1.6rem minmax(0, 1fr); gap: .65rem; padding: .75rem .9rem; border-radius: 10px; }
+.step-actor { grid-column: 1; border: 1px solid var(--line); background: var(--paper); }
+.step-sys { grid-column: 2; background: #EEF1F5; }
+.step-n { display: inline-grid; place-items: center; width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--ink); color: #fff; font-size: .78rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.step-body { font-size: .95rem; line-height: 1.75; }
+.step-body .tag { display: flex; margin-top: .3rem; font-size: .78rem; }
+.step.c-hyp { box-shadow: inset 0 0 0 1.5px var(--hyp); }
+.step.c-unv { box-shadow: inset 0 0 0 1.5px var(--unv); }
+.uc-fail { margin-top: .5rem; }
 
-/* 流れは 2 本のレーン。左が人、右がシステム */
-.flow { display: grid; grid-template-columns: 1fr 1fr; column-gap: 0; margin: 1rem 0; position: relative; }
-.flow::before { content: ""; position: absolute; top: 2.2rem; bottom: .5rem; left: 50%; border-left: 1px dashed var(--rule); }
-.lane-head { font-size: .8rem; color: var(--ink-2); padding: 0 1rem .4rem; border-bottom: 1px solid var(--rule); }
-.lane-sys { text-align: left; }
-.step { display: grid; grid-template-columns: 1.8rem minmax(0, 1fr); gap: .5rem; padding: .6rem 1rem; margin-top: .5rem; position: relative; }
-.step-actor { grid-column: 1; }
-.step-sys { grid-column: 2; background: var(--rule-2); border-radius: 3px; }
-.step-n { display: inline-grid; place-items: center; width: 1.6rem; height: 1.6rem; border-radius: 50%; border: 1px solid var(--ink); font-size: .8rem; font-variant-numeric: tabular-nums; background: var(--paper); }
-.step-body { font-size: .95rem; line-height: 1.7; }
-.step-body .tag { display: flex; font-size: .78rem; margin-top: .2rem; }
-.step.c-hyp { box-shadow: inset 3px 0 0 var(--hyp); }
-.step.c-unv { box-shadow: inset 3px 0 0 var(--unv); }
-.uc-fail h4, .flow-title { color: var(--ink-2); font-weight: 400; font-size: .85rem; }
-.flow-title { margin: 1rem 0 0; }
+/* 受入基準 */
+.ac { padding: 1.25rem 0 1.5rem; border-top: 1px solid var(--line); }
+.ac-head { padding-top: 0; padding-bottom: .5rem; }
+.ac-head .rid { font-size: 1.05rem; }
+.ac.c-hyp .ac-head, .ac.c-unv .ac-head { margin-bottom: .5rem; }
+.gwt { display: grid; gap: .45rem; margin: 0; }
+.gwt-row { display: grid; grid-template-columns: 5.25rem minmax(0, 1fr); align-items: stretch; }
+.gwt dt { display: flex; flex-direction: column; justify-content: center; padding: .45rem .75rem; border-radius: 8px 0 0 8px; background: var(--line-2); line-height: 1.3; }
+.gwt-k { font-size: .72rem; color: var(--ink-2); }
+.gwt-jp { font-size: .9rem; font-weight: 700; }
+.gwt dd { margin: 0; padding: .45rem .9rem; border: 1px solid var(--line-2); border-left: 0; border-radius: 0 8px 8px 0; }
+.gwt-row:last-child dt { background: #DFE4EB; }
+.gwt-row:last-child dd { border-color: #C9D0D8; font-weight: 500; }
+.ac-more { margin-top: .5rem; }
 
-.ac { margin: 0 0 1.5rem; padding-bottom: 1rem; border-bottom: 1px solid var(--rule-2); }
-.ac-head { padding-bottom: .25rem; }
-.gwt { margin: 0; display: grid; grid-template-columns: 1fr; gap: .35rem; padding-right: calc(var(--mark-w) + 1.25rem); }
-.gwt-row { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); gap: .75rem; }
-.gwt dt { display: flex; flex-direction: column; line-height: 1.25; padding-top: .3rem; }
-.gwt-k { font-weight: 700; font-size: .85rem; }
-.gwt-jp { font-size: .75rem; color: var(--ink-2); }
-.gwt dd { margin: 0; padding: .2rem 0 .2rem .9rem; border-left: 2px solid var(--rule); }
-.gwt-row:last-child dd { border-left-color: var(--ink); }
+/* 既存システム */
+.sub h3 { margin-top: 1.75rem; }
 
-.sub h3 { margin-top: 1.5rem; }
-
-.open { margin: 1.5rem 0; padding: 1rem 1.25rem; border: 1px solid var(--rule); }
-.open h3 { margin: 0; }
-.open .row > .row-body, .open .row .rule-text { text-decoration: none; }
-.open-sub { margin: .1rem 0 .5rem; font-size: .85rem; color: var(--ink-2); }
-.open-before { border-color: var(--unv); border-width: 1px 1px 1px 4px; }
+/* 未確定事項 */
+.open { margin: 0 0 1.5rem; padding: 1rem 1.25rem 1.1rem; border-radius: 10px; border: 1px solid var(--line); }
+.open h3 { margin: 0; font-size: 1.05rem; }
+.open-sub { margin: .1rem 0 .6rem; font-size: .85rem; color: var(--ink-2); }
+.open-before { border-color: var(--unv); }
 .open-before h3 { color: var(--unv); }
-.open-assume { border-left: 4px solid var(--hyp); }
+.open-assume { border-color: var(--hyp); border-style: dashed; }
 .open-assume h3 { color: var(--hyp); }
+.open .row.c-hyp, .open .row.c-unv { background: transparent; box-shadow: none; }
 
-.sec-readme details > summary { cursor: pointer; list-style: none; }
-.sec-readme details > summary::-webkit-details-marker { display: none; }
-.sec-readme h2 { margin-bottom: .25rem; }
-.sec-readme .hint { color: var(--ink-2); font-size: .85rem; }
-.sec-readme details[open] .hint { display: none; }
-
-.sec-review { margin-top: 2.5rem; }
-.tally { margin: 0 0 1.75rem; }
-.bar { display: flex; gap: 2px; height: 14px; max-width: 46rem; }
+/* 右の列: レビューの手がかり */
+.pn-block { margin-bottom: 1.75rem; }
+.pn-h { display: flex; justify-content: space-between; align-items: baseline; margin: 0 0 .6rem; font-size: .9rem; font-weight: 800; }
+.pn-h .n { font-size: .8rem; font-weight: 400; color: var(--ink-2); }
+.pn-before .pn-h { color: var(--unv); }
+.pn-assume .pn-h { color: var(--hyp); }
+.bar { display: flex; gap: 2px; height: 10px; }
 .bar-seg { min-width: 6px; }
 .bar-seg:first-child { border-radius: 4px 0 0 4px; }
 .bar-seg:last-child { border-radius: 0 4px 4px 0; }
 .bar-seg.c-ok { background: var(--ok); }
 .bar-seg.c-hyp { background: var(--hyp); }
 .bar-seg.c-unv { background: var(--unv); }
-.tally-legend { list-style: none; display: flex; flex-wrap: wrap; gap: .25rem 1.5rem; padding: 0; margin: .6rem 0 .25rem; font-size: .9rem; }
-.tally-legend li { display: flex; align-items: center; gap: .4rem; }
-.tally-legend b { font-variant-numeric: tabular-nums; }
-.sw { width: .75rem; height: .75rem; border-radius: 2px; display: inline-block; }
-.tally-legend .c-ok .sw { background: var(--ok); }
-.tally-legend .c-hyp .sw { background: var(--hyp); }
-.tally-legend .c-unv .sw { background: var(--unv); }
-.tally-note { font-size: .8rem; color: var(--ink-2); margin: 0; }
-.digest { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; border-top: 1px solid var(--ink); }
-.dg { padding: .9rem 1.1rem 1rem 0; }
-.dg + .dg { padding-left: 1.1rem; border-left: 1px solid var(--rule); }
-.dg h3 { margin: 0 0 .5rem; font-size: .95rem; display: flex; justify-content: space-between; gap: .5rem; }
-.dg .n { font-weight: 400; color: var(--ink-2); white-space: nowrap; }
-.dg-before h3 { color: var(--unv); }
-.dg-assume h3 { color: var(--hyp); }
-.dg ul { list-style: none; margin: 0; padding: 0; font-size: .88rem; line-height: 1.6; }
-.dg li { padding: .3rem 0; border-top: 1px solid var(--rule-2); }
-.dg .ids { display: flex; flex-wrap: wrap; gap: .25rem .6rem; margin: 0 0 .25rem; font-weight: 700; }
-.dg .note { font-size: .8rem; }
-.digest-note { font-size: .8rem; color: var(--ink-2); margin: 1.5rem 0 .4rem; }
-.preface { margin-top: 1.5rem; }
-.ac-more { margin-top: .5rem; padding-right: calc(var(--mark-w) + 1.25rem); }
-pre.code { background: var(--rule-2); padding: .75rem 1rem; overflow-x: auto; font-size: .85rem; line-height: 1.6; border-radius: 3px; }
+.legend { list-style: none; margin: .7rem 0 0; padding: 0; font-size: .85rem; }
+.legend li { display: grid; grid-template-columns: .75rem 1fr auto; align-items: center; gap: .5rem; padding: .15rem 0; }
+.legend b { font-variant-numeric: tabular-nums; }
+.sw { width: .75rem; height: .75rem; border-radius: 3px; }
+.legend .c-ok .sw { background: var(--ok); }
+.legend .c-hyp .sw { background: var(--hyp); }
+.legend .c-unv .sw { background: var(--unv); }
+.pn-note { margin: .5rem 0 0; font-size: .78rem; line-height: 1.65; color: var(--ink-2); }
+.pn-foot { margin-top: -.5rem; }
+.pn-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .4rem; }
+.pn-item { display: block; padding: .55rem .75rem; border-radius: 8px; background: var(--paper); border: 1px solid var(--line); text-decoration: none; font-size: .85rem; line-height: 1.6; }
+.pn-item:hover { border-color: var(--ink); }
+.pn-item.c-hyp { box-shadow: inset 3px 0 0 var(--hyp); }
+.pn-item.c-unv { box-shadow: inset 3px 0 0 var(--unv); }
+.pn-item .rid { margin-right: .4rem; }
 
-.colophon { margin-top: 4rem; padding-top: 1.25rem; border-top: 1px solid var(--rule); font-size: .82rem; color: var(--ink-2); }
-.colophon p { margin: .3rem 0; max-width: 48rem; }
+/* 「判断待ちだけ」 */
+body.only-open .sec:not(:has([data-open])):not(.sec-readme), body.only-open .sec-readme, body.only-open .hero-guide,
+body.only-open .fig, body.only-open details.more, body.only-open .table-wrap,
+body.only-open ul.list li:not(:has([data-open])), body.only-open ol.rules > li:not(:has([data-open])),
+body.only-open .uc:not(:has([data-open])), body.only-open .ac:not([data-open]),
+body.only-open .step:not([data-open]), body.only-open .lane-head, body.only-open .flow::before,
+body.only-open .scope:not(:has([data-open])), body.only-open .open:not(:has([data-open])), body.only-open .sub:not(:has([data-open])),
+body.only-open .sec > .note, body.only-open .uc-pre, body.only-open .uc-fail:not(:has([data-open])), body.only-open .flow-title { display: none; }
+body.only-open .flow { grid-template-columns: 1fr; }
+body.only-open .nav li:not([data-open-sec]) a { opacity: .4; pointer-events: none; }
+body.only-open .step { grid-column: 1; }
+
+pre.code { background: var(--fig); border: 1px solid var(--line-2); padding: .75rem 1rem; overflow-x: auto; font-family: var(--mono); font-size: .82rem; line-height: 1.6; border-radius: 8px; }
+.preface { padding-top: 1.5rem; }
+.colophon { margin-top: 5rem; padding-top: 1.25rem; border-top: 1px solid var(--line); font-size: .8rem; color: var(--ink-2); }
+.colophon p { margin: .3rem 0; max-width: 46rem; }
 .no-mermaid-note { display: none; color: var(--unv); }
 html.no-mermaid .no-mermaid-note { display: block; }
 
-@media (max-width: 1080px) {
-  .desk { grid-template-columns: minmax(0, 1fr); padding: 0; gap: 0; }
-  .toc { position: static; max-height: none; background: var(--paper); border-bottom: 1px solid var(--rule); padding: 1rem 1.25rem; }
-  .toc ol { columns: 2; column-gap: 1rem; }
-  .toc-title { cursor: pointer; margin: 0; }
-  .toc-title::after { content: "を開く"; color: var(--ink-2); font-family: var(--sans); font-size: .85rem; margin-left: .25rem; }
-  .toc-d[open] .toc-title::after { content: "を閉じる"; }
-  .toc-d[open] ol { margin-top: .5rem; }
-  .toc-tools { margin-top: .75rem; padding-top: .75rem; }
-  .sheet { border: 0; padding: 2rem 1.25rem 2.5rem; }
-}
-@media (max-width: 720px) {
-  :root { --mark-w: 100%; }
-  body { font-size: 15.5px; }
-  .toc ol { columns: 1; }
-  .cover { grid-template-columns: 1fr; }
-  .approval { min-width: 0; }
-  .row { grid-template-columns: minmax(0, 1fr); gap: .1rem; }
-  .row-mark { border-left: 0; padding-left: 0; min-height: 0; order: -1; }
-  .row:not(.has-tag) .row-mark { display: none; }
-  ul.list.d0 > li > .row > .row-mark { padding-left: 1.1rem; }
-  ol.rules .row-mark { padding-left: 3.05rem; }
-  .gwt { padding-right: 0; }
-  .gwt-row { grid-template-columns: 1fr; gap: .1rem; }
-  .gwt dt { flex-direction: row; gap: .5rem; align-items: baseline; }
-  .digest { grid-template-columns: 1fr; }
-  .dg + .dg { padding-left: 0; border-left: 0; border-top: 1px solid var(--rule); }
-  .flow { grid-template-columns: 1fr; }
-  .flow::before, .lane-head { display: none; }
-  .step-actor, .step-sys { grid-column: 1; }
-  .step-sys { margin-left: 1.5rem; }
-  .compare { grid-template-columns: 1fr; }
-  .scopes { grid-template-columns: 1fr; }
-}
 @media print {
-  body { background: #fff; font-size: 10.5pt; }
-  .desk { display: block; padding: 0; max-width: none; }
-  .toc, .skip { display: none; }
-  .sheet { border: 0; padding: 0; }
+  body { min-width: 0; font-size: 10.5pt; }
+  .topbar, .nav, .panel, .skip { display: none; }
+  .app { display: block; }
+  main { padding: 0; }
   details.more, .sec-readme details { display: block; }
-  details > summary { list-style: none; }
-  .fig, .uc, .ac, .open, ol.rules > li { break-inside: avoid; }
+  .fig, .uc, .ac, .open, ol.rules > li, .step { break-inside: avoid; }
   .sec h2 { break-after: avoid; }
-  body.focus-open .row { opacity: 1; }
-  a.ref { text-decoration: none; }
+  a.ref, .chip { text-decoration: none; }
 }
 `;
 
 const CLIENT_JS = String.raw`
 (function () {
-  var toc = document.querySelector(".toc-d");
-  if (toc && window.matchMedia("(max-width: 1080px)").matches) toc.open = false;
-  if (toc) toc.addEventListener("toggle", function () { if (!toc.open && !window.matchMedia("(max-width: 1080px)").matches) toc.open = true; });
-  if (toc) toc.addEventListener("click", function (e) { if (e.target.closest("a") && window.matchMedia("(max-width: 1080px)").matches) toc.open = false; });
-  var t = document.getElementById("focus-toggle");
-  if (t) t.addEventListener("change", function () { document.body.classList.toggle("focus-open", t.checked); });
+  // 表示の切り替え（すべて / 判断待ちだけ）
+  document.querySelectorAll('.filter input[name="view"]').forEach(function (r) {
+    r.addEventListener("change", function () { document.body.classList.toggle("only-open", r.value === "open" && r.checked); });
+  });
+  // いま読んでいる章を、左の目次で示す（上の帯のすぐ下を過ぎた、最後の章）
+  var links = {};
+  document.querySelectorAll(".nav a").forEach(function (a) { links[a.getAttribute("href").slice(1)] = a; });
+  var secs = Array.prototype.slice.call(document.querySelectorAll("main .sec"));
+  var ticking = false;
+  function mark() {
+    ticking = false;
+    var cur = secs.length ? secs[0].id : null;
+    var atEnd = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
+    secs.forEach(function (s) {
+      if (s.offsetParent === null) return;
+      var top = s.getBoundingClientRect().top;
+      // 最下端まで来たら、画面に頭が見えている最後の章を「いま」とする（最後の章は上まで届かないため）
+      if (top < 140 || (atEnd && top < window.innerHeight)) cur = s.id;
+    });
+    Object.keys(links).forEach(function (k) {
+      var on = k === cur;
+      links[k].classList.toggle("is-current", on);
+      if (on) links[k].setAttribute("aria-current", "location"); else links[k].removeAttribute("aria-current");
+    });
+  }
+  window.addEventListener("scroll", function () { if (!ticking) { ticking = true; requestAnimationFrame(mark); } }, { passive: true });
+  window.addEventListener("hashchange", mark);
+  mark();
   // 印刷するときは、閉じている部分も開いて出す
   window.addEventListener("beforeprint", function () {
     document.querySelectorAll("details").forEach(function (d) { if (!d.open) { d.dataset.printOpened = "1"; d.open = true; } });
@@ -1045,22 +1090,26 @@ const CLIENT_JS = String.raw`
     fontFamily: v("--sans"),
     themeVariables: {
       fontFamily: v("--sans"),
-      fontSize: "14px",
-      background: "#FFFFFF",
+      fontSize: "15px",
+      background: v("--fig"),
       primaryColor: "#FFFFFF",
       primaryBorderColor: v("--ink"),
       primaryTextColor: v("--ink"),
-      secondaryColor: "#F3F5F5",
-      tertiaryColor: "#F7F8F8",
+      secondaryColor: "#EEF1F5",
+      tertiaryColor: "#FFFFFF",
       lineColor: v("--ink-2"),
       textColor: v("--ink"),
-      clusterBkg: "#F7F8F8",
-      clusterBorder: v("--rule"),
-      noteBkgColor: "#FFF8D6",
-      noteBorderColor: "#C9B458",
-      edgeLabelBackground: "#FFFFFF"
+      clusterBkg: "#FFFFFF",
+      clusterBorder: "#C3CAD3",
+      noteBkgColor: "#FFF6D6",
+      noteBorderColor: "#D8BE6A",
+      noteTextColor: v("--ink"),
+      edgeLabelBackground: v("--fig"),
+      classText: v("--ink")
     },
-    flowchart: { htmlLabels: true, curve: "basis" }
+    flowchart: { htmlLabels: true, curve: "basis", padding: 14, nodeSpacing: 48, rankSpacing: 56 },
+    class: { padding: 10 },
+    state: { padding: 10 }
   });
   var n = 0, failed = 0;
   (async function () {

@@ -2,8 +2,8 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="generator" content="sudo-modeling spec-html 2">
+<meta name="viewport" content="width=1280">
+<meta name="generator" content="sudo-modeling spec-html 3">
 <meta name="sudo-spec-source" content=".github/specs/NO-JIRA/room-checkin.spec.md">
 <meta name="sudo-spec-sha256" content="357ed431c4214b9d71b064f321c33f2e035a2ac3fef2e47d65a2ac00beab44b6">
 <meta name="sudo-model-sha256" content="050961ceafff9133cd5bf0554586e75de910db1e58f70ef28c39f8d51b7a17f6">
@@ -11,358 +11,347 @@
 <style>
 
 :root {
-  --desk: #E7EAE8;
+  --ink: #16202E;
+  --ink-2: #5A6573;
+  --ink-3: #9AA3AE;
+  --line: #DCE1E7;
+  --line-2: #EDF0F3;
   --paper: #FFFFFF;
-  --ink: #1E2328;
-  --ink-2: #5C646B;
-  --rule: #D3D8DA;
-  --rule-2: #EEF0F0;
+  --side: #F6F7F9;
+  --fig: #F7F8FA;
   --ok: #2E8259;
   --hyp: #2457A6;
-  --hyp-tint: #EEF3FB;
+  --hyp-bg: #EEF3FB;
   --unv: #C62A2F;
-  --unv-tint: #FCEEEE;
-  --sans: "BIZ UDPGothic", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic UI", "Meiryo", sans-serif;
-  --serif: "BIZ UDPMincho", "Hiragino Mincho ProN", "Noto Serif JP", "Yu Mincho", "YuMincho", serif;
-  --mark-w: 10.5rem;
+  --unv-bg: #FCEEEE;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Noto Sans CJK JP", "BIZ UDPGothic", "Yu Gothic UI", "Meiryo", sans-serif;
+  --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --top: 56px;
 }
 * { box-sizing: border-box; }
-html { scroll-behavior: smooth; scroll-padding-top: 1.5rem; }
-@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { transition: none !important; } }
-body { margin: 0; background: var(--desk); color: var(--ink); font-family: var(--sans); font-size: 16px; line-height: 1.8; font-feature-settings: "palt" 0; -webkit-text-size-adjust: 100%; }
+html { scroll-padding-top: calc(var(--top) + 20px); }
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+body { margin: 0; min-width: 1200px; background: var(--paper); color: var(--ink); font-family: var(--sans); font-size: 15.5px; line-height: 1.85; font-feature-settings: "palt" 0; }
 a { color: inherit; }
-a:focus-visible, summary:focus-visible, input:focus-visible { outline: 3px solid var(--hyp); outline-offset: 2px; border-radius: 2px; }
-code { font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; font-size: .88em; background: var(--rule-2); padding: .05em .35em; border-radius: 3px; }
+:focus-visible { outline: 2px solid var(--hyp); outline-offset: 2px; border-radius: 4px; }
+code { font-family: var(--mono); font-size: .86em; background: var(--line-2); padding: .1em .4em; border-radius: 4px; }
 .skip { position: absolute; left: -999px; }
-.skip:focus { left: 1rem; top: 1rem; background: var(--paper); padding: .5rem 1rem; z-index: 10; }
+.skip:focus { left: 1rem; top: .5rem; background: var(--paper); padding: .4rem .9rem; z-index: 20; }
+.ico { width: 1em; height: 1em; flex: none; }
+.sr, .tag.c-ok .tag-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-.desk { display: grid; grid-template-columns: 15rem minmax(0, 1fr); gap: 2rem; max-width: 76rem; margin: 0 auto; padding: 2rem 1.5rem 4rem; }
-.toc { position: sticky; top: 1.5rem; align-self: start; max-height: calc(100vh - 3rem); overflow: auto; font-size: .875rem; line-height: 1.5; }
-.toc-title { font-family: var(--serif); font-size: 1rem; margin: 0 0 .5rem; list-style: none; }
-.toc-title::-webkit-details-marker { display: none; }
-@media (min-width: 1081px) { .toc-title { pointer-events: none; } }
-.toc ol { list-style: none; margin: 0; padding: 0; }
-.toc li a { display: grid; grid-template-columns: 1.6rem 1fr; padding: .3rem .4rem; text-decoration: none; color: var(--ink-2); border-radius: 4px; }
-.toc li a:hover { background: var(--paper); color: var(--ink); }
-.toc-n { font-variant-numeric: tabular-nums; }
-.toc-tools { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--rule); }
-.switch { display: flex; gap: .5rem; align-items: center; cursor: pointer; color: var(--ink); }
-.switch input { width: 1.1rem; height: 1.1rem; accent-color: var(--ink); }
+/* 上の帯: 題名、状態、表示の切り替え */
+.topbar { position: sticky; top: 0; z-index: 10; height: var(--top); display: flex; align-items: center; gap: 1.25rem; padding: 0 1.5rem; background: rgba(255, 255, 255, .94); backdrop-filter: saturate(1.4) blur(8px); border-bottom: 1px solid var(--line); }
+.tb-title { margin: 0; font-weight: 700; font-size: .95rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tb-kind { font-weight: 400; color: var(--ink-2); margin-right: .75rem; }
+.filter { margin-left: auto; display: inline-flex; padding: 3px; background: var(--side); border: 1px solid var(--line); border-radius: 8px; }
+.filter label { position: relative; cursor: pointer; }
+.filter input { position: absolute; opacity: 0; inset: 0; cursor: pointer; }
+.filter span { display: block; padding: .2rem .9rem; font-size: .85rem; border-radius: 6px; color: var(--ink-2); }
+.filter input:checked + span { background: var(--paper); color: var(--ink); font-weight: 700; box-shadow: 0 0 0 1px var(--line); }
+.filter input:focus-visible + span { outline: 2px solid var(--hyp); outline-offset: 1px; }
 
-.sheet { background: var(--paper); padding: 3.5rem 4rem 3rem; border: 1px solid var(--rule); min-width: 0; }
+.status { display: inline-flex; align-items: center; gap: .35rem; padding: .1rem .7rem; border-radius: 999px; font-size: .85rem; font-weight: 700; line-height: 1.6; white-space: nowrap; }
+.status.is-confirmed { color: var(--ok); background: #E9F4EE; }
+.status.is-draft { color: var(--ink); border: 1px dashed var(--ink-2); }
 
-.cover { display: grid; grid-template-columns: minmax(0, 1fr) 13.5rem; gap: 2rem; align-items: start; padding-bottom: 2rem; border-bottom: 2px solid var(--ink); }
-.kind { margin: 0 0 .4rem; color: var(--ink-2); font-size: .95rem; }
-h1 { word-break: auto-phrase; text-wrap: balance; font-family: var(--serif); font-weight: 700; font-size: clamp(1.75rem, 1.2rem + 2vw, 2.6rem); line-height: 1.35; margin: 0 0 1.25rem; letter-spacing: .02em; }
-.meta { display: flex; flex-wrap: wrap; gap: .25rem 1.75rem; margin: 0; font-size: .9rem; }
-.meta div { display: flex; gap: .6rem; }
-.meta dt { color: var(--ink-2); }
-.meta dd { margin: 0; }
+/* 3 列: 目次、本文、レビューの手がかり */
+.app { display: grid; grid-template-columns: 15.5rem minmax(0, 1fr) 21rem; align-items: start; }
+.nav, .panel { position: sticky; top: var(--top); height: calc(100vh - var(--top)); overflow-y: auto; background: var(--side); }
+.nav { border-right: 1px solid var(--line); padding: 1.5rem .75rem; }
+.panel { border-left: 1px solid var(--line); padding: 1.5rem 1.25rem 2rem; }
 
-.approval { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--ink); }
-.ap-cell { display: grid; grid-template-rows: auto 1fr; min-height: 7rem; }
-.ap-cell + .ap-cell { border-left: 1px solid var(--ink); }
-.ap-k { text-align: center; font-size: .8rem; border-bottom: 1px solid var(--ink); padding: .15rem 0; }
-.ap-v { display: grid; place-items: center; padding: .5rem; text-align: center; font-size: .85rem; line-height: 1.4; }
-.is-draft .ap-cell:first-child .ap-v { font-family: var(--serif); font-size: 1.15rem; }
-.is-draft .ap-stamp .ap-v { color: var(--ink-2); }
-.stamp { justify-self: center; align-self: center; margin-top: .4rem; transform: rotate(-8deg); width: 3.9rem; height: 3.9rem; border: 3px solid var(--unv); border-radius: 50%; color: var(--unv); display: grid; place-items: center; font-family: var(--serif); font-weight: 700; font-size: 1.1rem; opacity: .9; }
-.is-confirmed .ap-stamp .ap-v { align-self: end; font-size: .72rem; color: var(--ink-2); padding: 0 .3rem .3rem; }
-.is-confirmed .ap-stamp { grid-template-rows: auto 1fr auto; }
+.nav ol { list-style: none; margin: 0; padding: 0; }
+.nav a { display: grid; grid-template-columns: 1.75rem minmax(0, 1fr) auto; align-items: baseline; gap: .25rem; padding: .4rem .6rem; border-radius: 6px; text-decoration: none; color: var(--ink-2); font-size: .9rem; line-height: 1.5; }
+.nav a:hover { background: var(--paper); color: var(--ink); }
+.nav a.is-current { background: var(--paper); color: var(--ink); font-weight: 700; box-shadow: inset 3px 0 0 var(--ink); }
+.nav-n { font-variant-numeric: tabular-nums; color: var(--ink-2); font-weight: 400; }
+.nav-badge { min-width: 1.4rem; padding: 0 .4rem; border-radius: 999px; font-size: .75rem; font-weight: 700; text-align: center; color: #fff; }
+.nav-badge.c-hyp { background: var(--hyp); }
+.nav-badge.c-unv { background: var(--unv); }
 
-.sec { margin-top: 3rem; }
-.sec h2 { font-family: var(--serif); font-weight: 700; font-size: 1.45rem; line-height: 1.4; margin: 0 0 1.25rem; padding-bottom: .5rem; border-bottom: 1px solid var(--rule); display: flex; gap: .9rem; align-items: baseline; }
-.sec-n { font-family: var(--sans); font-size: 1rem; color: var(--ink-2); font-variant-numeric: tabular-nums; min-width: 1.2rem; }
-.sec h3 { font-size: 1.05rem; margin: 1.75rem 0 .5rem; }
-.sec h4 { font-size: .95rem; margin: 1rem 0 .25rem; }
+main { min-width: 0; padding: 3.5rem 3.5rem 5rem; }
+.main-inner { max-width: 52rem; margin: 0 auto; }
+
+/* 表紙 */
+.hero { padding-bottom: 2.25rem; border-bottom: 1px solid var(--line); }
+.kind { margin: 0 0 .5rem; color: var(--ink-2); font-size: .95rem; }
+h1 { margin: 0 0 1.5rem; font-size: 2.15rem; line-height: 1.35; font-weight: 800; letter-spacing: .01em; word-break: auto-phrase; text-wrap: balance; }
+.meta { display: grid; grid-template-columns: repeat(auto-fill, minmax(12rem, max-content)); gap: .75rem 2.5rem; margin: 0; }
+.meta div { display: flex; flex-direction: column; gap: .1rem; }
+.meta dt { font-size: .8rem; color: var(--ink-2); }
+.meta dd { margin: 0; font-size: .95rem; }
+.hero-guide { margin: 1.75rem 0 0; max-width: 44rem; color: var(--ink-2); font-size: .92rem; line-height: 1.9; }
+.hero-guide .tag { vertical-align: .05em; margin: 0 .15rem; }
+.hero-guide .ico { color: var(--ok); vertical-align: -.15em; }
+
+/* 章 */
+.sec { padding-top: 3.25rem; }
+.sec h2 { display: flex; align-items: center; gap: .85rem; margin: 0 0 1.5rem; font-size: 1.45rem; line-height: 1.4; font-weight: 800; }
+.sec-n { display: inline-grid; place-items: center; min-width: 2rem; height: 2rem; padding: 0 .4rem; border-radius: 7px; background: var(--ink); color: #fff; font-size: .95rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.sec-open { margin-left: auto; font-size: .8rem; font-weight: 700; color: var(--hyp); background: var(--hyp-bg); border-radius: 999px; padding: .1rem .7rem; }
+.sec-open.is-unv { color: var(--unv); background: var(--unv-bg); }
+.sec h3 { font-size: 1.05rem; font-weight: 700; margin: 2rem 0 .6rem; }
+.sec h4 { font-size: .9rem; margin: 1.25rem 0 .5rem; color: var(--ink-2); font-weight: 700; }
 .note { color: var(--ink-2); margin: .5rem 0; }
-.lede { margin: 0 0 1.25rem; max-width: 46rem; }
-.purpose { font-family: var(--serif); font-size: 1.2rem; line-height: 1.9; margin: 0 0 1.5rem; max-width: 44rem; }
+.purpose { font-size: 1.2rem; line-height: 1.9; margin: 0 0 2rem; max-width: 42rem; font-weight: 500; }
 
-/* 確度の欄。右に寄せた細い欄に、行ごとの確度を置く */
-.row { display: grid; grid-template-columns: minmax(0, 1fr) var(--mark-w); gap: 1.25rem; align-items: baseline; padding: .35rem 0; transition: opacity .15s; }
+.sec-readme { padding-top: 2.5rem; }
+.sec-readme details { border: 1px solid var(--line); border-radius: 10px; }
+.sec-readme summary { display: flex; align-items: center; gap: .85rem; padding: .8rem 1rem; cursor: pointer; list-style: none; }
+.sec-readme summary::-webkit-details-marker { display: none; }
+.sec-readme .sec-n { background: var(--ink-2); }
+.readme-t { font-weight: 700; }
+.sec-readme .hint { margin-left: auto; color: var(--ink-2); font-size: .85rem; }
+.sec-readme details[open] .hint { display: none; }
+.sec-readme details > ul { padding: 0 1.25rem 1rem; }
+
+/* 行。右端に確度 */
+.row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1.5rem; align-items: baseline; padding: .55rem .75rem; margin: 0 -.75rem; border-radius: 6px; }
 .row-body { min-width: 0; }
-.row-mark { border-left: 1px solid var(--rule); padding-left: .75rem; min-height: 1.2em; font-size: .8rem; line-height: 1.5; }
-.tag { display: inline-flex; flex-wrap: wrap; gap: .15rem .45rem; align-items: baseline; }
-.tag-label { font-weight: 700; }
-.tag-refs { color: var(--ink-2); }
-.c-ok .tag-label, .tag.c-ok .tag-label { color: var(--ok); }
-.row.c-hyp > .row-body:not(:has(.rule-text)), .row.c-hyp .rule-text { text-decoration: underline dashed var(--hyp); text-decoration-thickness: 1.5px; text-underline-offset: .35em; }
-.tag.c-hyp .tag-label { color: var(--hyp); }
-.tag.c-hyp .tag-label::before { content: ""; display: inline-block; width: .9rem; border-top: 2px dashed var(--hyp); margin-right: .35rem; vertical-align: .3em; }
-.row.c-unv > .row-body:not(:has(.rule-text)), .row.c-unv .rule-text { text-decoration: underline wavy var(--unv); text-decoration-thickness: 1.5px; text-underline-offset: .35em; }
-.tag.c-unv .tag-label { color: var(--unv); }
-.tag.c-unv .tag-label::before { content: "？"; display: inline-grid; place-items: center; width: 1.1rem; height: 1.1rem; border: 1.5px solid var(--unv); border-radius: 50%; font-size: .7rem; margin-right: .3rem; }
-.tag.c-asis .tag-label, .tag.c-from .tag-label { color: var(--ink-2); font-weight: 400; }
-.tag.c-from .tag-refs { color: var(--ink); }
-.row:not(.has-tag) > .row-mark { border-left-color: transparent; }
-.inline-mark { font-weight: 700; }
-.inline-mark.c-hyp { color: var(--hyp); }
-.inline-mark.c-unv { color: var(--unv); }
-.lbl { font-weight: 700; margin-right: .6rem; }
-.rid { font-weight: 700; font-variant-numeric: tabular-nums; margin-right: .5rem; }
-a.ref { text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: .2em; }
-a.ref:hover { text-decoration-color: currentColor; }
-:target { scroll-margin-top: 1.5rem; }
-.row:target, li:has(> .row:target), .uc:target, .ac:target { animation: flash 1.6s ease-out; }
-@keyframes flash { from { background: #FFF4C2; } to { background: transparent; } }
+.row-mark { text-align: right; white-space: nowrap; font-size: .8rem; }
+.row.c-hyp { background: var(--hyp-bg); box-shadow: inset 3px 0 0 var(--hyp); }
+.row.c-unv { background: var(--unv-bg); box-shadow: inset 3px 0 0 var(--unv); }
 
-body.focus-open .row.c-ok, body.focus-open .row:not(.has-tag), body.focus-open .step.c-ok, body.focus-open .ac.c-ok, body.focus-open .scope-out { opacity: .45; }
+.tag { display: inline-flex; align-items: center; gap: .35rem; line-height: 1.5; }
+.tag-refs { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.tag.c-ok { color: var(--ok); }
+.tag.c-ok .tag-refs { color: var(--ink-2); }
+.tag.c-hyp, .tag.c-unv { padding: .05rem .6rem; border-radius: 999px; font-weight: 700; background: var(--paper); }
+.tag.c-hyp { color: var(--hyp); border: 1.5px dashed var(--hyp); }
+.tag.c-unv { color: var(--unv); border: 1.5px solid var(--unv); }
+.tag.c-hyp .tag-refs, .tag.c-unv .tag-refs { font-weight: 400; color: inherit; }
+.tag.c-unv .tag-label::before { content: "?"; display: inline-grid; place-items: center; width: 1.05rem; height: 1.05rem; margin-right: .3rem; border-radius: 50%; background: var(--unv); color: #fff; font-size: .7rem; vertical-align: .08em; }
+.tag.c-asis, .tag.c-from { color: var(--ink-2); }
+.rid { font-weight: 700; font-variant-numeric: tabular-nums; margin-right: .6rem; }
+.lbl { font-weight: 700; margin-right: .5rem; }
+a.ref { text-decoration: underline; text-decoration-color: var(--ink-3); text-underline-offset: .2em; }
+a.ref:hover { text-decoration-color: var(--ink); }
+.row:target, .uc:target, .ac:target { animation: flash 1.8s ease-out; }
+@keyframes flash { 0%, 30% { background: #FFF2B8; } 100% { background: transparent; } }
+@media (prefers-reduced-motion: reduce) { .row:target, .uc:target, .ac:target { animation: none; outline: 2px solid #E3C44A; } }
 
-ul.list, ol.rules { list-style: none; margin: 0; padding: 0; }
-ul.list > li { position: relative; }
-ul.list.d0 > li > .row > .row-body { padding-left: 1.1rem; position: relative; }
-ul.list.d0 > li > .row > .row-body::before { content: ""; position: absolute; left: .2rem; top: .85em; width: .35rem; height: .35rem; background: var(--ink-2); border-radius: 50%; }
-ul.list.d1, ul.list.d2 { margin-left: 1.1rem; padding-left: .9rem; border-left: 1px solid var(--rule-2); }
-ul.list.d1 .row, ul.list.d2 .row { padding: .15rem 0; font-size: .95rem; }
+ul.list { list-style: none; margin: 0; padding: 0; }
+ul.list.d0 > li > .row > .row-body { position: relative; padding-left: 1.1rem; }
+ul.list.d0 > li > .row > .row-body::before { content: ""; position: absolute; left: .15rem; top: .8em; width: .4rem; height: .4rem; border-radius: 50%; background: var(--ink-3); }
+ul.list.d1, ul.list.d2 { margin: 0 0 .25rem 1.1rem; padding-left: 1rem; border-left: 2px solid var(--line-2); }
+ul.list.d1 .row, ul.list.d2 .row { padding-top: .3rem; padding-bottom: .3rem; font-size: .95rem; }
 
-.scopes { display: grid; grid-template-columns: 1fr; gap: 1.25rem; }
-.scope h3 { margin: 0 0 .25rem; font-size: 1rem; }
-.scope-out h3 { color: var(--ink-2); }
+.chip { display: inline-block; padding: 0 .5rem; border: 1px solid var(--line); border-radius: 5px; background: var(--paper); font-size: .78rem; line-height: 1.6; font-weight: 700; font-variant-numeric: tabular-nums; text-decoration: none; color: var(--ink); }
+.chip:hover { border-color: var(--ink); }
+.chips { display: flex; flex-wrap: wrap; gap: .35rem; margin: .25rem 0 .5rem; }
+
+/* 目的と範囲 */
+.scopes { display: grid; grid-template-columns: 1fr 1fr; gap: 2.5rem; }
+.scope h3 { margin: 0 0 .5rem; padding-top: .75rem; border-top: 3px solid var(--ink); font-size: 1rem; }
+.scope-out h3 { border-top-color: var(--line); color: var(--ink-2); }
 .scope-out .row-body { color: var(--ink-2); }
 
-ol.rules > li { border-top: 1px solid var(--rule-2); }
-ol.rules > li:last-child { border-bottom: 1px solid var(--rule-2); }
-ol.rules .row { padding: .6rem 0; }
-ol.rules .row-body { display: grid; grid-template-columns: 2.8rem minmax(0, 1fr); column-gap: .25rem; }
-ol.rules .rid { margin: 0; }
+/* ルール */
+ol.rules { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+ol.rules > li { border-bottom: 1px solid var(--line-2); }
+ol.rules .row { padding-top: .9rem; padding-bottom: .9rem; }
+ol.rules .row-body { display: grid; grid-template-columns: 3.4rem minmax(0, 1fr); }
+ol.rules .rid { margin: 0; font-size: 1rem; }
 .rule-text { grid-column: 2; }
-.cov { grid-column: 2; display: flex; flex-wrap: wrap; gap: .1rem 1rem; font-size: .8rem; color: var(--ink-2); margin-top: .15rem; }
-.cov .ref { margin-left: .25rem; }
-.cov-none { color: var(--ink-2); border-bottom: 1px dotted var(--ink-2); }
+.cov { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; margin-top: .4rem; }
+.cov-k { font-size: .78rem; color: var(--ink-2); margin-right: .1rem; }
+.cov-k ~ .cov-k { margin-left: .9rem; }
+.cov-none { font-size: .78rem; font-weight: 700; color: var(--ink-2); border: 1px dashed var(--ink-3); border-radius: 5px; padding: 0 .5rem; }
 
+/* 表 */
 .table-wrap { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; font-size: .93rem; }
-th, td { text-align: left; vertical-align: top; padding: .55rem .75rem .55rem 0; border-bottom: 1px solid var(--rule); }
-thead th { font-weight: 400; color: var(--ink-2); font-size: .82rem; border-bottom: 1px solid var(--ink); }
-.glossary th[scope="row"] { white-space: nowrap; font-weight: 700; }
-.glossary td.en { white-space: nowrap; }
-.glossary .pending { display: block; color: var(--hyp); font-size: .78rem; }
-.glossary .avoid s { color: var(--ink-2); text-decoration-color: var(--unv); margin-right: .5rem; white-space: nowrap; display: inline-block; }
+th, td { text-align: left; vertical-align: top; padding: .7rem 1rem .7rem 0; border-bottom: 1px solid var(--line-2); }
+thead th { font-size: .8rem; font-weight: 700; color: var(--ink-2); border-bottom: 1px solid var(--ink); padding-top: 0; }
+.glossary th[scope="row"] { white-space: nowrap; font-weight: 700; font-size: 1rem; }
+.glossary td.en { white-space: nowrap; color: var(--ink-2); }
+.glossary .pending { display: block; color: var(--hyp); font-size: .78rem; font-weight: 700; }
+.glossary .avoid s { display: inline-block; margin: 0 .5rem .1rem 0; white-space: nowrap; color: var(--ink-2); text-decoration-color: var(--unv); text-decoration-thickness: 1.5px; }
 .diff td:first-child { color: var(--ink-2); width: 45%; }
+.diff td + td { font-weight: 500; }
 
-.fig { margin: 1.25rem 0 2rem; }
-.diagram { border: 1px solid var(--rule); padding: 1.25rem; overflow-x: auto; display: flex; justify-content: center; background: var(--paper); }
-.diagram > .svg { flex: 1 1 auto; width: 100%; display: flex; justify-content: center; }
+/* 図 */
+.fig { margin: 0 0 2.25rem; }
+.diagram { display: flex; justify-content: center; overflow-x: auto; padding: 2rem; background: var(--fig); border: 1px solid var(--line-2); border-radius: 12px; }
+.diagram > .svg { flex: 1 1 auto; display: flex; justify-content: center; }
 .diagram svg { height: auto; }
-.mermaid-src { margin: 0; white-space: pre; font-size: .8rem; color: var(--ink-2); }
+.mermaid-src { margin: 0; white-space: pre; font-family: var(--mono); font-size: .8rem; color: var(--ink-2); }
 .diagram.is-drawn .mermaid-src { display: none; }
-figcaption { display: flex; flex-wrap: wrap; gap: .2rem 1rem; font-size: .85rem; margin-top: .5rem; color: var(--ink); }
+figcaption { display: flex; flex-wrap: wrap; gap: .2rem 1rem; margin-top: .6rem; font-size: .85rem; }
 .fig-n { font-weight: 700; }
 .fig-src { color: var(--ink-2); }
-.fig-small .diagram { padding: .75rem; }
+.fig-small .diagram { padding: 1.25rem; }
 .compare { display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem; align-items: start; }
 .compare .fig { margin: 1rem 0; }
+details.more { margin: 1.75rem 0; border: 1px solid var(--line); border-radius: 10px; padding: 0 1rem; }
+details.more > summary { cursor: pointer; padding: .8rem 0; font-weight: 700; }
+details.more[open] > summary { border-bottom: 1px solid var(--line-2); margin-bottom: 1rem; }
 
-details.more { margin: 1.5rem 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
-details.more > summary { cursor: pointer; padding: .75rem 0; font-weight: 700; }
-details.more[open] > summary { border-bottom: 1px dotted var(--rule); }
-
-.uc { margin: 1.5rem 0 2.25rem; }
-.uc-head .row { padding: 0 0 .5rem; border-bottom: 1px solid var(--ink); }
-.uc-head .row-body { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .75rem; }
-.uc-name { font-weight: 700; font-size: 1.1rem; }
-.uc-actor { font-size: .85rem; border: 1px solid var(--ink-2); border-radius: 999px; padding: 0 .6rem; color: var(--ink-2); }
+/* ユースケース: 人とシステムの 2 本のレーン */
+.uc { margin: 0 0 3rem; }
+.uc-head .row { padding-bottom: .75rem; border-bottom: 2px solid var(--ink); border-radius: 0; }
+.uc-head .row.c-hyp, .uc-head .row.c-unv { border-radius: 6px 6px 0 0; }
+.uc-head .row-body { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem .75rem; }
+.uc-head .rid { font-size: 1.05rem; margin: 0; }
+.uc-name { font-weight: 800; font-size: 1.2rem; }
+.uc-actor { font-size: .8rem; font-weight: 700; padding: 0 .6rem; border-radius: 999px; background: var(--line-2); }
 .uc-note { flex-basis: 100%; font-size: .9rem; color: var(--ink-2); }
-.uc-pre { margin: .75rem 0; }
-.k { display: inline-block; color: var(--ink-2); font-size: .85rem; margin-right: .75rem; }
+.uc-pre { margin: .9rem 0; }
+.k { display: inline-block; margin-right: .75rem; font-size: .8rem; font-weight: 700; color: var(--ink-2); }
+.flow-title { margin-top: 1.25rem; }
+.flow { position: relative; display: grid; grid-template-columns: 1fr 1fr; column-gap: 1.5rem; row-gap: .6rem; margin: .5rem 0 1.25rem; }
+.flow::before { content: ""; position: absolute; top: 2rem; bottom: 0; left: 50%; border-left: 1px dashed var(--ink-3); }
+.lane-head { font-size: .8rem; font-weight: 700; color: var(--ink-2); padding-bottom: .35rem; border-bottom: 1px solid var(--line); }
+.step { position: relative; display: grid; grid-template-columns: 1.6rem minmax(0, 1fr); gap: .65rem; padding: .75rem .9rem; border-radius: 10px; }
+.step-actor { grid-column: 1; border: 1px solid var(--line); background: var(--paper); }
+.step-sys { grid-column: 2; background: #EEF1F5; }
+.step-n { display: inline-grid; place-items: center; width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--ink); color: #fff; font-size: .78rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.step-body { font-size: .95rem; line-height: 1.75; }
+.step-body .tag { display: flex; margin-top: .3rem; font-size: .78rem; }
+.step.c-hyp { box-shadow: inset 0 0 0 1.5px var(--hyp); }
+.step.c-unv { box-shadow: inset 0 0 0 1.5px var(--unv); }
+.uc-fail { margin-top: .5rem; }
 
-/* 流れは 2 本のレーン。左が人、右がシステム */
-.flow { display: grid; grid-template-columns: 1fr 1fr; column-gap: 0; margin: 1rem 0; position: relative; }
-.flow::before { content: ""; position: absolute; top: 2.2rem; bottom: .5rem; left: 50%; border-left: 1px dashed var(--rule); }
-.lane-head { font-size: .8rem; color: var(--ink-2); padding: 0 1rem .4rem; border-bottom: 1px solid var(--rule); }
-.lane-sys { text-align: left; }
-.step { display: grid; grid-template-columns: 1.8rem minmax(0, 1fr); gap: .5rem; padding: .6rem 1rem; margin-top: .5rem; position: relative; }
-.step-actor { grid-column: 1; }
-.step-sys { grid-column: 2; background: var(--rule-2); border-radius: 3px; }
-.step-n { display: inline-grid; place-items: center; width: 1.6rem; height: 1.6rem; border-radius: 50%; border: 1px solid var(--ink); font-size: .8rem; font-variant-numeric: tabular-nums; background: var(--paper); }
-.step-body { font-size: .95rem; line-height: 1.7; }
-.step-body .tag { display: flex; font-size: .78rem; margin-top: .2rem; }
-.step.c-hyp { box-shadow: inset 3px 0 0 var(--hyp); }
-.step.c-unv { box-shadow: inset 3px 0 0 var(--unv); }
-.uc-fail h4, .flow-title { color: var(--ink-2); font-weight: 400; font-size: .85rem; }
-.flow-title { margin: 1rem 0 0; }
+/* 受入基準 */
+.ac { padding: 1.25rem 0 1.5rem; border-top: 1px solid var(--line); }
+.ac-head { padding-top: 0; padding-bottom: .5rem; }
+.ac-head .rid { font-size: 1.05rem; }
+.ac.c-hyp .ac-head, .ac.c-unv .ac-head { margin-bottom: .5rem; }
+.gwt { display: grid; gap: .45rem; margin: 0; }
+.gwt-row { display: grid; grid-template-columns: 5.25rem minmax(0, 1fr); align-items: stretch; }
+.gwt dt { display: flex; flex-direction: column; justify-content: center; padding: .45rem .75rem; border-radius: 8px 0 0 8px; background: var(--line-2); line-height: 1.3; }
+.gwt-k { font-size: .72rem; color: var(--ink-2); }
+.gwt-jp { font-size: .9rem; font-weight: 700; }
+.gwt dd { margin: 0; padding: .45rem .9rem; border: 1px solid var(--line-2); border-left: 0; border-radius: 0 8px 8px 0; }
+.gwt-row:last-child dt { background: #DFE4EB; }
+.gwt-row:last-child dd { border-color: #C9D0D8; font-weight: 500; }
+.ac-more { margin-top: .5rem; }
 
-.ac { margin: 0 0 1.5rem; padding-bottom: 1rem; border-bottom: 1px solid var(--rule-2); }
-.ac-head { padding-bottom: .25rem; }
-.gwt { margin: 0; display: grid; grid-template-columns: 1fr; gap: .35rem; padding-right: calc(var(--mark-w) + 1.25rem); }
-.gwt-row { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); gap: .75rem; }
-.gwt dt { display: flex; flex-direction: column; line-height: 1.25; padding-top: .3rem; }
-.gwt-k { font-weight: 700; font-size: .85rem; }
-.gwt-jp { font-size: .75rem; color: var(--ink-2); }
-.gwt dd { margin: 0; padding: .2rem 0 .2rem .9rem; border-left: 2px solid var(--rule); }
-.gwt-row:last-child dd { border-left-color: var(--ink); }
+/* 既存システム */
+.sub h3 { margin-top: 1.75rem; }
 
-.sub h3 { margin-top: 1.5rem; }
-
-.open { margin: 1.5rem 0; padding: 1rem 1.25rem; border: 1px solid var(--rule); }
-.open h3 { margin: 0; }
-.open .row > .row-body, .open .row .rule-text { text-decoration: none; }
-.open-sub { margin: .1rem 0 .5rem; font-size: .85rem; color: var(--ink-2); }
-.open-before { border-color: var(--unv); border-width: 1px 1px 1px 4px; }
+/* 未確定事項 */
+.open { margin: 0 0 1.5rem; padding: 1rem 1.25rem 1.1rem; border-radius: 10px; border: 1px solid var(--line); }
+.open h3 { margin: 0; font-size: 1.05rem; }
+.open-sub { margin: .1rem 0 .6rem; font-size: .85rem; color: var(--ink-2); }
+.open-before { border-color: var(--unv); }
 .open-before h3 { color: var(--unv); }
-.open-assume { border-left: 4px solid var(--hyp); }
+.open-assume { border-color: var(--hyp); border-style: dashed; }
 .open-assume h3 { color: var(--hyp); }
+.open .row.c-hyp, .open .row.c-unv { background: transparent; box-shadow: none; }
 
-.sec-readme details > summary { cursor: pointer; list-style: none; }
-.sec-readme details > summary::-webkit-details-marker { display: none; }
-.sec-readme h2 { margin-bottom: .25rem; }
-.sec-readme .hint { color: var(--ink-2); font-size: .85rem; }
-.sec-readme details[open] .hint { display: none; }
-
-.sec-review { margin-top: 2.5rem; }
-.tally { margin: 0 0 1.75rem; }
-.bar { display: flex; gap: 2px; height: 14px; max-width: 46rem; }
+/* 右の列: レビューの手がかり */
+.pn-block { margin-bottom: 1.75rem; }
+.pn-h { display: flex; justify-content: space-between; align-items: baseline; margin: 0 0 .6rem; font-size: .9rem; font-weight: 800; }
+.pn-h .n { font-size: .8rem; font-weight: 400; color: var(--ink-2); }
+.pn-before .pn-h { color: var(--unv); }
+.pn-assume .pn-h { color: var(--hyp); }
+.bar { display: flex; gap: 2px; height: 10px; }
 .bar-seg { min-width: 6px; }
 .bar-seg:first-child { border-radius: 4px 0 0 4px; }
 .bar-seg:last-child { border-radius: 0 4px 4px 0; }
 .bar-seg.c-ok { background: var(--ok); }
 .bar-seg.c-hyp { background: var(--hyp); }
 .bar-seg.c-unv { background: var(--unv); }
-.tally-legend { list-style: none; display: flex; flex-wrap: wrap; gap: .25rem 1.5rem; padding: 0; margin: .6rem 0 .25rem; font-size: .9rem; }
-.tally-legend li { display: flex; align-items: center; gap: .4rem; }
-.tally-legend b { font-variant-numeric: tabular-nums; }
-.sw { width: .75rem; height: .75rem; border-radius: 2px; display: inline-block; }
-.tally-legend .c-ok .sw { background: var(--ok); }
-.tally-legend .c-hyp .sw { background: var(--hyp); }
-.tally-legend .c-unv .sw { background: var(--unv); }
-.tally-note { font-size: .8rem; color: var(--ink-2); margin: 0; }
-.digest { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; border-top: 1px solid var(--ink); }
-.dg { padding: .9rem 1.1rem 1rem 0; }
-.dg + .dg { padding-left: 1.1rem; border-left: 1px solid var(--rule); }
-.dg h3 { margin: 0 0 .5rem; font-size: .95rem; display: flex; justify-content: space-between; gap: .5rem; }
-.dg .n { font-weight: 400; color: var(--ink-2); white-space: nowrap; }
-.dg-before h3 { color: var(--unv); }
-.dg-assume h3 { color: var(--hyp); }
-.dg ul { list-style: none; margin: 0; padding: 0; font-size: .88rem; line-height: 1.6; }
-.dg li { padding: .3rem 0; border-top: 1px solid var(--rule-2); }
-.dg .ids { display: flex; flex-wrap: wrap; gap: .25rem .6rem; margin: 0 0 .25rem; font-weight: 700; }
-.dg .note { font-size: .8rem; }
-.digest-note { font-size: .8rem; color: var(--ink-2); margin: 1.5rem 0 .4rem; }
-.preface { margin-top: 1.5rem; }
-.ac-more { margin-top: .5rem; padding-right: calc(var(--mark-w) + 1.25rem); }
-pre.code { background: var(--rule-2); padding: .75rem 1rem; overflow-x: auto; font-size: .85rem; line-height: 1.6; border-radius: 3px; }
+.legend { list-style: none; margin: .7rem 0 0; padding: 0; font-size: .85rem; }
+.legend li { display: grid; grid-template-columns: .75rem 1fr auto; align-items: center; gap: .5rem; padding: .15rem 0; }
+.legend b { font-variant-numeric: tabular-nums; }
+.sw { width: .75rem; height: .75rem; border-radius: 3px; }
+.legend .c-ok .sw { background: var(--ok); }
+.legend .c-hyp .sw { background: var(--hyp); }
+.legend .c-unv .sw { background: var(--unv); }
+.pn-note { margin: .5rem 0 0; font-size: .78rem; line-height: 1.65; color: var(--ink-2); }
+.pn-foot { margin-top: -.5rem; }
+.pn-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .4rem; }
+.pn-item { display: block; padding: .55rem .75rem; border-radius: 8px; background: var(--paper); border: 1px solid var(--line); text-decoration: none; font-size: .85rem; line-height: 1.6; }
+.pn-item:hover { border-color: var(--ink); }
+.pn-item.c-hyp { box-shadow: inset 3px 0 0 var(--hyp); }
+.pn-item.c-unv { box-shadow: inset 3px 0 0 var(--unv); }
+.pn-item .rid { margin-right: .4rem; }
 
-.colophon { margin-top: 4rem; padding-top: 1.25rem; border-top: 1px solid var(--rule); font-size: .82rem; color: var(--ink-2); }
-.colophon p { margin: .3rem 0; max-width: 48rem; }
+/* 「判断待ちだけ」 */
+body.only-open .sec:not(:has([data-open])):not(.sec-readme), body.only-open .sec-readme, body.only-open .hero-guide,
+body.only-open .fig, body.only-open details.more, body.only-open .table-wrap,
+body.only-open ul.list li:not(:has([data-open])), body.only-open ol.rules > li:not(:has([data-open])),
+body.only-open .uc:not(:has([data-open])), body.only-open .ac:not([data-open]),
+body.only-open .step:not([data-open]), body.only-open .lane-head, body.only-open .flow::before,
+body.only-open .scope:not(:has([data-open])), body.only-open .open:not(:has([data-open])), body.only-open .sub:not(:has([data-open])),
+body.only-open .sec > .note, body.only-open .uc-pre, body.only-open .uc-fail:not(:has([data-open])), body.only-open .flow-title { display: none; }
+body.only-open .flow { grid-template-columns: 1fr; }
+body.only-open .nav li:not([data-open-sec]) a { opacity: .4; pointer-events: none; }
+body.only-open .step { grid-column: 1; }
+
+pre.code { background: var(--fig); border: 1px solid var(--line-2); padding: .75rem 1rem; overflow-x: auto; font-family: var(--mono); font-size: .82rem; line-height: 1.6; border-radius: 8px; }
+.preface { padding-top: 1.5rem; }
+.colophon { margin-top: 5rem; padding-top: 1.25rem; border-top: 1px solid var(--line); font-size: .8rem; color: var(--ink-2); }
+.colophon p { margin: .3rem 0; max-width: 46rem; }
 .no-mermaid-note { display: none; color: var(--unv); }
 html.no-mermaid .no-mermaid-note { display: block; }
 
-@media (max-width: 1080px) {
-  .desk { grid-template-columns: minmax(0, 1fr); padding: 0; gap: 0; }
-  .toc { position: static; max-height: none; background: var(--paper); border-bottom: 1px solid var(--rule); padding: 1rem 1.25rem; }
-  .toc ol { columns: 2; column-gap: 1rem; }
-  .toc-title { cursor: pointer; margin: 0; }
-  .toc-title::after { content: "を開く"; color: var(--ink-2); font-family: var(--sans); font-size: .85rem; margin-left: .25rem; }
-  .toc-d[open] .toc-title::after { content: "を閉じる"; }
-  .toc-d[open] ol { margin-top: .5rem; }
-  .toc-tools { margin-top: .75rem; padding-top: .75rem; }
-  .sheet { border: 0; padding: 2rem 1.25rem 2.5rem; }
-}
-@media (max-width: 720px) {
-  :root { --mark-w: 100%; }
-  body { font-size: 15.5px; }
-  .toc ol { columns: 1; }
-  .cover { grid-template-columns: 1fr; }
-  .approval { min-width: 0; }
-  .row { grid-template-columns: minmax(0, 1fr); gap: .1rem; }
-  .row-mark { border-left: 0; padding-left: 0; min-height: 0; order: -1; }
-  .row:not(.has-tag) .row-mark { display: none; }
-  ul.list.d0 > li > .row > .row-mark { padding-left: 1.1rem; }
-  ol.rules .row-mark { padding-left: 3.05rem; }
-  .gwt { padding-right: 0; }
-  .gwt-row { grid-template-columns: 1fr; gap: .1rem; }
-  .gwt dt { flex-direction: row; gap: .5rem; align-items: baseline; }
-  .digest { grid-template-columns: 1fr; }
-  .dg + .dg { padding-left: 0; border-left: 0; border-top: 1px solid var(--rule); }
-  .flow { grid-template-columns: 1fr; }
-  .flow::before, .lane-head { display: none; }
-  .step-actor, .step-sys { grid-column: 1; }
-  .step-sys { margin-left: 1.5rem; }
-  .compare { grid-template-columns: 1fr; }
-  .scopes { grid-template-columns: 1fr; }
-}
 @media print {
-  body { background: #fff; font-size: 10.5pt; }
-  .desk { display: block; padding: 0; max-width: none; }
-  .toc, .skip { display: none; }
-  .sheet { border: 0; padding: 0; }
+  body { min-width: 0; font-size: 10.5pt; }
+  .topbar, .nav, .panel, .skip { display: none; }
+  .app { display: block; }
+  main { padding: 0; }
   details.more, .sec-readme details { display: block; }
-  details > summary { list-style: none; }
-  .fig, .uc, .ac, .open, ol.rules > li { break-inside: avoid; }
+  .fig, .uc, .ac, .open, ol.rules > li, .step { break-inside: avoid; }
   .sec h2 { break-after: avoid; }
-  body.focus-open .row { opacity: 1; }
-  a.ref { text-decoration: none; }
+  a.ref, .chip { text-decoration: none; }
 }
 
 </style>
 </head>
 <body>
 <a class="skip" href="#main">本文へ</a>
-<div class="desk">
-<nav class="toc" aria-label="目次">
-  <details class="toc-d" open>
-  <summary class="toc-title">目次</summary>
+<header class="topbar">
+  <p class="tb-title"><span class="tb-kind">引き渡し仕様</span>会議室のチェックインと自動解放</p>
+  <span class="status is-confirmed"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>確定</span>
+  <div class="filter" role="radiogroup" aria-label="表示する行">
+    <label><input type="radio" name="view" value="all" checked><span>すべて</span></label>
+    <label><input type="radio" name="view" value="open"><span>判断待ちだけ</span></label>
+  </div>
+</header>
+<div class="app">
+<nav class="nav" aria-label="目次">
   <ol>
-    <li><a href="#review"><span class="toc-n"></span>レビューで見るところ</a></li>
-    <li><a href="#s0"><span class="toc-n">0</span>この仕様の読み方</a></li>
-    <li><a href="#s1"><span class="toc-n">1</span>目的と範囲</a></li>
-    <li><a href="#s2"><span class="toc-n">2</span>人と外部システム</a></li>
-    <li><a href="#s3"><span class="toc-n">3</span>用語</a></li>
-    <li><a href="#s4"><span class="toc-n">4</span>概念と関係</a></li>
-    <li><a href="#s5"><span class="toc-n">5</span>ルールと制約</a></li>
-    <li><a href="#s6"><span class="toc-n">6</span>状態の移り変わり</a></li>
-    <li><a href="#s7"><span class="toc-n">7</span>ユースケース</a></li>
-    <li><a href="#s8"><span class="toc-n">8</span>受入基準</a></li>
-    <li><a href="#s9"><span class="toc-n">9</span>既存システムとの関係</a></li>
-    <li><a href="#s10"><span class="toc-n">10</span>未確定事項と仮定</a></li>
-    <li><a href="#s11"><span class="toc-n">11</span>変更履歴</a></li>
+    <li><a href="#s0"><span class="nav-n">0</span><span class="nav-t">この仕様の読み方</span></a></li>
+    <li data-open-sec><a href="#s1"><span class="nav-n">1</span><span class="nav-t">目的と範囲</span><span class="nav-badge c-hyp" title="判断待ち 1 件">1</span></a></li>
+    <li><a href="#s2"><span class="nav-n">2</span><span class="nav-t">人と外部システム</span></a></li>
+    <li><a href="#s3"><span class="nav-n">3</span><span class="nav-t">用語</span></a></li>
+    <li><a href="#s4"><span class="nav-n">4</span><span class="nav-t">概念と関係</span></a></li>
+    <li data-open-sec><a href="#s5"><span class="nav-n">5</span><span class="nav-t">ルールと制約</span><span class="nav-badge c-hyp" title="判断待ち 4 件">4</span></a></li>
+    <li><a href="#s6"><span class="nav-n">6</span><span class="nav-t">状態の移り変わり</span></a></li>
+    <li><a href="#s7"><span class="nav-n">7</span><span class="nav-t">ユースケース</span></a></li>
+    <li data-open-sec><a href="#s8"><span class="nav-n">8</span><span class="nav-t">受入基準</span><span class="nav-badge c-hyp" title="判断待ち 4 件">4</span></a></li>
+    <li><a href="#s9"><span class="nav-n">9</span><span class="nav-t">既存システムとの関係</span></a></li>
+    <li data-open-sec><a href="#s10"><span class="nav-n">10</span><span class="nav-t">未確定事項と仮定</span><span class="nav-badge c-unv" title="判断待ち 5 件">5</span></a></li>
+    <li><a href="#s11"><span class="nav-n">11</span><span class="nav-t">変更履歴</span></a></li>
   </ol>
-  </details>
-  <div class="toc-tools">
-    <label class="switch"><input type="checkbox" id="focus-toggle"> 確認済みの行を薄くする</label>
-  </div>
 </nav>
-<main class="sheet" id="main">
-<header class="cover">
-  <div class="cover-text">
-    <p class="kind">引き渡し仕様</p>
-    <h1>会議室のチェックインと自動解放</h1>
-    <dl class="meta"><div><dt>版</dt><dd>1（2026-12-17）</dd></div><div><dt>JIRA</dt><dd>NO-JIRA</dd></div><div><dt>もとのモデル</dt><dd>docs/model/room-checkin/</dd></div></dl>
-  </div>
-  <div class="approval is-confirmed" aria-label="状態と承認">
-    <div class="ap-cell"><span class="ap-k">状態</span><span class="ap-v">確定</span></div>
-    <div class="ap-cell ap-stamp"><span class="ap-k">承認</span><span class="stamp" aria-hidden="true">確定</span><span class="ap-v">チャットで確定（2026-12-17）</span></div>
-  </div>
+<main id="main">
+<div class="main-inner">
+<header class="hero">
+  <p class="kind">引き渡し仕様</p>
+  <h1>会議室のチェックインと自動解放</h1>
+  <dl class="meta">
+    <div><dt>状態</dt><dd><span class="status is-confirmed"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>確定</span></dd></div>
+    <div><dt>承認</dt><dd>チャットで確定（2026-12-17）</dd></div><div><dt>版</dt><dd>1（2026-12-17）</dd></div><div><dt>JIRA</dt><dd>NO-JIRA</dd></div><div><dt>もとのモデル</dt><dd>docs/model/room-checkin/</dd></div>
+  </dl>
+  <p class="hero-guide">決まっていない行にだけ色が付いています。<span class="tag c-hyp"><span class="tag-label">仮置き</span></span>は人が確かめていない仮定、<span class="tag c-unv"><span class="tag-label">未確認</span></span>はまだ誰にも聞いていないことです。確認済みの行は、右端の <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg> と根拠の ID だけを出しています。</p>
 </header>
 
 
-<section class="sec sec-review" id="review">
-  <h2>レビューで見るところ</h2>
-  <p class="lede">行ごとに、確度を書いています（広い画面では右の欄）。<span class="c-hyp inline-mark">仮置き</span>と<span class="c-unv inline-mark">未確認</span>の行が、人の判断を待っているところです。</p>
-  <div class="tally" role="img" aria-label="確度の内訳: 確認済み 43 件、仮置き 7 件、未確認 1 件">
-  <div class="bar"><span class="bar-seg c-ok" style="flex-grow:43" title="確認済み 43 件"></span><span class="bar-seg c-hyp" style="flex-grow:7" title="仮置き 7 件"></span><span class="bar-seg c-unv" style="flex-grow:1" title="未確認 1 件"></span></div>
-  <ul class="tally-legend"><li class="c-ok"><span class="sw" aria-hidden="true"></span>確認済み<b>43</b></li><li class="c-hyp"><span class="sw" aria-hidden="true"></span>仮置き<b>7</b></li><li class="c-unv"><span class="sw" aria-hidden="true"></span>未確認<b>1</b></li></ul>
-  <p class="tally-note">確度の付いた行 51 件の内訳。「未確定事項と仮定」の章からは、ほかの章にない項目（質問など）だけを数えている。</p>
-</div>
-  <p class="digest-note">「実装の前に確かめること」と「仮定のまま実装すること」は、「<a href="#s10">未確定事項と仮定</a>」からの抜粋（各項目の最初の文）です。</p>
-<div class="digest">
-  <section class="dg dg-before"><h3>実装の前に確かめること<span class="n">1 件</span></h3><ul><li><b class="rid">Q5</b> チェックインが記録された予約を、予約者と総務担当者が取り消せるか（早く終わったので空けたい場面）。…</li></ul></section>
-  <section class="dg dg-assume"><h3>仮定のまま実装すること<span class="n">4 件</span></h3><ul><li><b class="rid"><a class="ref" href="#R5">R5</a></b> 自動解放は、開始 15 分後を過ぎてから 1 分以内に行う。…</li><li><b class="rid"><a class="ref" href="#R13">R13</a></b> 引き継いだチェックインには、引き継いだことを記録する。…</li><li><b class="rid"><a class="ref" href="#R15">R15</a></b> チェックインを取り消す操作はない。…</li><li><b class="rid"><a class="ref" href="#R16">R16</a></b> URL を共有すれば離れた場所からチェックインできるが、防がない。…</li></ul></section>
-  <section class="dg dg-noac"><h3>受入基準から参照されていないルール<span class="n">5 件</span></h3><p class="ids"><a class="ref" href="#R1">R1</a> <a class="ref" href="#R13">R13</a> <a class="ref" href="#R14">R14</a> <a class="ref" href="#R15">R15</a> <a class="ref" href="#R16">R16</a></p><p class="note">受入基準（AC）の根拠に挙がっていない R。場面（UC）の流れでは使われていることがある。</p></section>
-</div>
-</section>
+<section class="sec sec-readme" id="s0"><details><summary><span class="sec-n">0</span><span class="readme-t">この仕様の読み方</span><span class="hint">実装する側への指示です。開くと読めます</span></summary><ul class="list d0"><li><div class="row   "><div class="row-body">行の先頭の記号（<a class="ref" href="#R1">R1</a>、<a class="ref" href="#UC1">UC1</a>、<a class="ref" href="#AC1">AC1</a>）は ID。質問や指摘は、ID を添えて返す。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body">[ ] の中は確度と根拠。[confirmed] は人が確認済み。[hypothesis] は仮置き。[unverified] は未確認。根拠の K は決定、A は仮定、Q は質問の ID で、経緯は「もとのモデル」の decisions.md にある。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body">システムの振る舞いを決めているのは、「5. ルールと制約」の R の項目である。ほかの章は、R を場面や流れに並べ直したもので、行末の（<a class="ref" href="#R3">R3</a>）は、その行のもとになった R を示す。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body">ユースケースの流れのうち、システムがすることを書いた行には、もとになった R か、確度と根拠が付いている。何も付いていない流れの行は、人の操作である。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body">行末の（現状のまま）は、既存のコードの振る舞いをそのまま使う行である。根拠は as-is.md にあり、この仕様では変えない。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body">[ ] も（R…）も（現状のまま）も付いていない行は、説明である。そこから新しい決まりを読み取らない。ただし「9. 既存システムとの関係」は、既存のコードについての事実と作業の決まりで、根拠は as-is.md にある。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body">[confirmed] でない項目に関わる部分は、「10. 未確定事項と仮定」の指示に従う。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body">ここに書かれていない振る舞いを、推測で足さない。足りないと思ったら、ID を添えて質問を返す。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body">名前は「3. 用語」の言葉と英語名を、そのまま使う。</div><div class="row-mark"></div></div></li></ul></details></section>
 
-<section class="sec sec-readme" id="s0"><details><summary><h2><span class="sec-n">0</span>この仕様の読み方</h2><span class="hint">実装する側への指示。開いて読む</span></summary><ul class="list d0"><li><div class="row   "><div class="row-body">行の先頭の記号（<a class="ref" href="#R1">R1</a>、<a class="ref" href="#UC1">UC1</a>、<a class="ref" href="#AC1">AC1</a>）は ID。質問や指摘は、ID を添えて返す。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body">[ ] の中は確度と根拠。[confirmed] は人が確認済み。[hypothesis] は仮置き。[unverified] は未確認。根拠の K は決定、A は仮定、Q は質問の ID で、経緯は「もとのモデル」の decisions.md にある。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body">システムの振る舞いを決めているのは、「5. ルールと制約」の R の項目である。ほかの章は、R を場面や流れに並べ直したもので、行末の（<a class="ref" href="#R3">R3</a>）は、その行のもとになった R を示す。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body">ユースケースの流れのうち、システムがすることを書いた行には、もとになった R か、確度と根拠が付いている。何も付いていない流れの行は、人の操作である。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body">行末の（現状のまま）は、既存のコードの振る舞いをそのまま使う行である。根拠は as-is.md にあり、この仕様では変えない。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body">[ ] も（R…）も（現状のまま）も付いていない行は、説明である。そこから新しい決まりを読み取らない。ただし「9. 既存システムとの関係」は、既存のコードについての事実と作業の決まりで、根拠は as-is.md にある。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body">[confirmed] でない項目に関わる部分は、「10. 未確定事項と仮定」の指示に従う。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body">ここに書かれていない振る舞いを、推測で足さない。足りないと思ったら、ID を添えて質問を返す。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body">名前は「3. 用語」の言葉と英語名を、そのまま使う。</div><div class="row-mark"></div></div></li></ul></details></section>
-
-<section class="sec" id="s1"><h2><span class="sec-n">1</span>目的と範囲</h2>
+<section class="sec" id="s1"><h2><span class="sec-n">1</span><span class="sec-t">目的と範囲</span><span class="sec-open">判断待ち 1</span></h2>
 <p class="purpose">予約されたのに使われない会議室（空予約）を、ほかの社員が使えるようにする。</p>
-<div class="scopes"><div class="scope scope-in"><h3>作るもの</h3><ul class="list d0"><li><div class="row c-ok has-tag "><div class="row-body">社員が、会議室の入口の QR コードから、予約にチェックインする。</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K1</span></span></div></div></li><li><div class="row c-ok has-tag "><div class="row-body">チェックインがない予約を、開始 15 分後にシステムが自動で解放する。</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K2, K3</span></span></div></div></li></ul></div><div class="scope scope-out"><h3>作らないもの</h3><ul class="list d0"><li><div class="row c-ok has-tag "><div class="row-body">開始前のリマインド。</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K9</span></span></div></div></li><li><div class="row c-ok has-tag "><div class="row-body">空予約の状況を見る画面。自動解放の記録だけを残す。</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K12</span></span></div></div></li><li><div class="row c-ok has-tag "><div class="row-body">会議室に置く端末。</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K1</span></span></div></div></li><li><div class="row c-hyp has-tag "><div class="row-body">チェックインを取り消す操作。</div><div class="row-mark"><span class="tag c-hyp"><span class="tag-label">仮置き</span><span class="tag-refs">K8</span></span></div></div></li></ul></div></div>
+<div class="scopes"><div class="scope scope-in"><h3>作るもの</h3><ul class="list d0"><li><div class="row c-ok has-tag "><div class="row-body">社員が、会議室の入口の QR コードから、予約にチェックインする。</div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs">K1</span></span></div></div></li><li><div class="row c-ok has-tag "><div class="row-body">チェックインがない予約を、開始 15 分後にシステムが自動で解放する。</div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs">K2, K3</span></span></div></div></li></ul></div><div class="scope scope-out"><h3>作らないもの</h3><ul class="list d0"><li><div class="row c-ok has-tag "><div class="row-body">開始前のリマインド。</div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs">K9</span></span></div></div></li><li><div class="row c-ok has-tag "><div class="row-body">空予約の状況を見る画面。自動解放の記録だけを残す。</div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs">K12</span></span></div></div></li><li><div class="row c-ok has-tag "><div class="row-body">会議室に置く端末。</div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs">K1</span></span></div></div></li><li><div class="row c-hyp has-tag " data-open><div class="row-body">チェックインを取り消す操作。</div><div class="row-mark"><span class="tag c-hyp"><span class="tag-label">仮置き</span><span class="tag-refs">K8</span></span></div></div></li></ul></div></div>
 
 
 </section>
 
-<section class="sec" id="s2"><h2><span class="sec-n">2</span>人と外部システム</h2>
+<section class="sec" id="s2"><h2><span class="sec-n">2</span><span class="sec-t">人と外部システム</span></h2>
 <figure class="fig ">
   <div class="diagram" data-mermaid><pre class="mermaid-src">flowchart TB
   emp[&quot;社員&quot;]
@@ -381,15 +370,15 @@ html.no-mermaid .no-mermaid-note { display: block; }
   chk --&gt;|自動解放を&lt;br/&gt;知らせる（新）| mail</pre></div>
   <figcaption><span class="fig-n">図 1</span>作る範囲と、使う人・つながる外部システム<span class="fig-src">モデルの「S システム関連図」から</span></figcaption>
 </figure>
-<ul class="list d0"><li><div class="row c-ok has-tag "><div class="row-body"><span class="lbl">社員:</span>会議室を予約し、取り消し、チェックインする人。社内 SSO でログインした社員なら誰でも使える。</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K4</span></span></div></div></li><li><div class="row c-ok has-tag "><div class="row-body"><span class="lbl">総務担当者:</span>ほかの社員の予約も取り消せる人。</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K7</span></span></div></div></li><li><div class="row c-ok has-tag "><div class="row-body"><span class="lbl">会議室の入口の QR コード:</span>読むと、その会議室のチェックインの画面が開く。</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K1</span></span></div></div></li><li><div class="row  has-tag "><div class="row-body"><span class="lbl">社内 SSO:</span>ログインした社員のメールアドレスを、このシステムに渡す。</div><div class="row-mark"><span class="tag c-asis"><span class="tag-label">現状のまま</span></span></div></div></li><li><div class="row c-ok has-tag "><div class="row-body"><span class="lbl">メール:</span>予約者への通知の送り先。予約の招待と取消に加えて、自動解放を知らせる。</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K6</span></span></div></div></li></ul>
+<ul class="list d0"><li><div class="row c-ok has-tag "><div class="row-body"><span class="lbl">社員:</span>会議室を予約し、取り消し、チェックインする人。社内 SSO でログインした社員なら誰でも使える。</div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs">K4</span></span></div></div></li><li><div class="row c-ok has-tag "><div class="row-body"><span class="lbl">総務担当者:</span>ほかの社員の予約も取り消せる人。</div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs">K7</span></span></div></div></li><li><div class="row c-ok has-tag "><div class="row-body"><span class="lbl">会議室の入口の QR コード:</span>読むと、その会議室のチェックインの画面が開く。</div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs">K1</span></span></div></div></li><li><div class="row  has-tag "><div class="row-body"><span class="lbl">社内 SSO:</span>ログインした社員のメールアドレスを、このシステムに渡す。</div><div class="row-mark"><span class="tag c-asis"><span class="tag-label">現状のまま</span></span></div></div></li><li><div class="row c-ok has-tag "><div class="row-body"><span class="lbl">メール:</span>予約者への通知の送り先。予約の招待と取消に加えて、自動解放を知らせる。</div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs">K6</span></span></div></div></li></ul>
 </section>
 
-<section class="sec" id="s3"><h2><span class="sec-n">3</span>用語</h2>
+<section class="sec" id="s3"><h2><span class="sec-n">3</span><span class="sec-t">用語</span></h2>
 <div class="table-wrap"><table class="glossary"><thead><tr><th scope="col">用語</th><th scope="col">英語名</th><th scope="col">意味</th><th scope="col">使わない言い方</th></tr></thead><tbody><tr><th scope="row">会議室</th><td class="en">Room</td><td>予約の対象。「7F-A」のような名前で識別する。</td><td class="avoid"><s>部屋</s></td></tr><tr><th scope="row">予約</th><td class="en">Reservation</td><td>社員が、会議室をある時間だけ使うと申し出たもの。</td><td class="avoid"><s>ブッキング</s></td></tr><tr><th scope="row">予約者</th><td class="en">organizer</td><td>予約をした社員。</td><td class="avoid"><s>主催者</s> <s>オーナー</s></td></tr><tr><th scope="row">取消</th><td class="en">cancelled</td><td>予約者か総務担当者が、予約をやめること。</td><td class="avoid"><s>キャンセル</s></td></tr><tr><th scope="row">チェックイン</th><td class="en">CheckIn<span class="pending">英語名は未確定</span></td><td>その会議室を使い始めたことを、入口の QR コードから記録すること。</td><td class="avoid"><s>入室</s> <s>出席</s></td></tr><tr><th scope="row">空予約</th><td class="en">no-show</td><td>予約されたのに、開始 15 分後までにチェックインがなかった予約。</td><td class="avoid"><s>カラ予約</s> <s>ノーショー</s></td></tr><tr><th scope="row">自動解放</th><td class="en">released<span class="pending">英語名は未確定</span></td><td>空予約を、時間の経過によってシステムが解放すること。</td><td class="avoid"><s>自動キャンセル</s> <s>自動取消</s></td></tr><tr><th scope="row">引き継ぎ</th><td class="en"><span class="pending">英語名は未確定</span></td><td>続けて予約した前の予約のチェックインを、続く予約に当てはめること。</td><td class="avoid"></td></tr></tbody></table></div>
 
 </section>
 
-<section class="sec" id="s4"><h2><span class="sec-n">4</span>概念と関係</h2>
+<section class="sec" id="s4"><h2><span class="sec-n">4</span><span class="sec-t">概念と関係</span></h2>
 <figure class="fig ">
   <div class="diagram" data-mermaid><pre class="mermaid-src">classDiagram
   class room[&quot;会議室&quot;] {
@@ -418,14 +407,14 @@ html.no-mermaid .no-mermaid-note { display: block; }
   note for ci &quot;引き継ぎは、続けて予約した&lt;br/&gt;前の予約から引き継いだか（仮説）&quot;</pre></div>
   <figcaption><span class="fig-n">図 2</span>概念と、そのあいだの関係<span class="fig-src">モデルの「D ドメインモデル図」から</span></figcaption>
 </figure>
-<ul class="list d0"><li><div class="row c-ok has-tag "><div class="row-body">会議室</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K16</span></span></div></div><ul class="list d1"><li><div class="row   "><div class="row-body"><span class="lbl">属性:</span>名前（識別子）、階、定員</div><div class="row-mark"></div></div></li></ul></li><li><div class="row c-ok has-tag "><div class="row-body">予約</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K16</span></span></div></div><ul class="list d1"><li><div class="row   "><div class="row-body"><span class="lbl">属性:</span>予約者、件名、開始、終了、状態（有効 / 取消 / 自動解放）、取消した人、取消日時、自動解放日時</div><div class="row-mark"></div></div></li></ul></li><li><div class="row c-ok has-tag "><div class="row-body">チェックイン</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K16</span></span></div></div><ul class="list d1"><li><div class="row  has-tag "><div class="row-body"><span class="lbl">属性:</span>日時、チェックインした社員、引き継ぎかどうか</div><div class="row-mark"><span class="tag c-from"><span class="tag-refs">（<a class="ref" href="#R13">R13</a>）</span></span></div></div></li></ul></li><li><div class="row   "><div class="row-body">関係:</div><div class="row-mark"></div></div><ul class="list d1"><li><div class="row c-ok has-tag "><div class="row-body">会議室 1 室は、予約を 0 件以上持つ。予約 1 件は、会議室 1 室のものである。</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K16</span></span></div></div></li><li><div class="row c-ok has-tag "><div class="row-body">予約 1 件は、チェックインを 0 件または 1 件持つ。</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K16</span></span></div></div></li></ul></li></ul>
+<ul class="list d0"><li><div class="row c-ok has-tag "><div class="row-body">会議室</div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs">K16</span></span></div></div><ul class="list d1"><li><div class="row   "><div class="row-body"><span class="lbl">属性:</span>名前（識別子）、階、定員</div><div class="row-mark"></div></div></li></ul></li><li><div class="row c-ok has-tag "><div class="row-body">予約</div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs">K16</span></span></div></div><ul class="list d1"><li><div class="row   "><div class="row-body"><span class="lbl">属性:</span>予約者、件名、開始、終了、状態（有効 / 取消 / 自動解放）、取消した人、取消日時、自動解放日時</div><div class="row-mark"></div></div></li></ul></li><li><div class="row c-ok has-tag "><div class="row-body">チェックイン</div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs">K16</span></span></div></div><ul class="list d1"><li><div class="row  has-tag "><div class="row-body"><span class="lbl">属性:</span>日時、チェックインした社員、引き継ぎかどうか</div><div class="row-mark"><span class="tag c-from"><span class="tag-refs">（<a class="ref" href="#R13">R13</a>）</span></span></div></div></li></ul></li><li><div class="row   "><div class="row-body">関係:</div><div class="row-mark"></div></div><ul class="list d1"><li><div class="row c-ok has-tag "><div class="row-body">会議室 1 室は、予約を 0 件以上持つ。予約 1 件は、会議室 1 室のものである。</div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs">K16</span></span></div></div></li><li><div class="row c-ok has-tag "><div class="row-body">予約 1 件は、チェックインを 0 件または 1 件持つ。</div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs">K16</span></span></div></div></li></ul></li></ul>
 </section>
 
-<section class="sec" id="s5"><h2><span class="sec-n">5</span>ルールと制約</h2>
-<ol class="rules"><li><div class="row c-ok has-tag " id="R1"><div class="row-body"><b class="rid">R1</b><span class="rule-text">チェックインは、会議室の入口の QR コードをスマートフォンで読んで開いた画面で行う。</span><span class="cov"><span class="cov-none">受入基準なし</span><span class="cov-uc">場面 <a class="ref" href="#UC2">UC2</a></span></span></div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K1</span></span></div></div></li><li><div class="row c-ok has-tag " id="R2"><div class="row-body"><b class="rid">R2</b><span class="rule-text">予約にチェックインできるのは、予約の開始 10 分前から開始 15 分後までである。</span><span class="cov">受入基準 <a class="ref" href="#AC1">AC1</a> <a class="ref" href="#AC9">AC9</a><span class="cov-uc">場面 <a class="ref" href="#UC2">UC2</a></span></span></div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K10</span></span></div></div></li><li><div class="row c-ok has-tag " id="R3"><div class="row-body"><b class="rid">R3</b><span class="rule-text">社内 SSO でログインした社員なら誰でも、予約にチェックインできる。予約者でなくてよい。</span><span class="cov">受入基準 <a class="ref" href="#AC1">AC1</a><span class="cov-uc">場面 <a class="ref" href="#UC2">UC2</a></span></span></div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K4</span></span></div></div></li><li><div class="row c-ok has-tag " id="R4"><div class="row-body"><b class="rid">R4</b><span class="rule-text">状態が「有効」の予約に、開始 15 分後までにチェックインが記録されなかったとき、システムはその予約の状態を「自動解放」にする。</span><span class="cov">受入基準 <a class="ref" href="#AC2">AC2</a> <a class="ref" href="#AC3">AC3</a> <a class="ref" href="#AC6">AC6</a><span class="cov-uc">場面 <a class="ref" href="#UC3">UC3</a></span></span></div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K3</span></span></div></div></li><li><div class="row c-hyp has-tag " id="R5"><div class="row-body"><b class="rid">R5</b><span class="rule-text"><a class="ref" href="#R4">R4</a> の自動解放は、開始 15 分後を過ぎてから 1 分以内に行う。</span><span class="cov">受入基準 <a class="ref" href="#AC3">AC3</a> <a class="ref" href="#AC6">AC6</a><span class="cov-uc">場面 <a class="ref" href="#UC3">UC3</a></span></span></div><div class="row-mark"><span class="tag c-hyp"><span class="tag-label">仮置き</span><span class="tag-refs">A10</span></span></div></div></li><li><div class="row c-ok has-tag " id="R6"><div class="row-body"><b class="rid">R6</b><span class="rule-text">状態が「自動解放」の予約と時間が重なっていても、新しい予約はできる。</span><span class="cov">受入基準 <a class="ref" href="#AC4">AC4</a> <a class="ref" href="#AC7">AC7</a><span class="cov-uc">場面 <a class="ref" href="#UC1">UC1</a></span></span></div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K5</span></span></div></div></li><li><div class="row c-ok has-tag " id="R7"><div class="row-body"><b class="rid">R7</b><span class="rule-text">予約の開始時刻は、いまの時刻を含む 15 分の区切りの始まりまで、さかのぼってよい。それより前の時刻から始まる予約はできない。</span><span class="cov">受入基準 <a class="ref" href="#AC7">AC7</a> <a class="ref" href="#AC8">AC8</a><span class="cov-uc">場面 <a class="ref" href="#UC1">UC1</a></span></span></div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K14</span></span></div></div></li><li><div class="row c-ok has-tag " id="R8"><div class="row-body"><b class="rid">R8</b><span class="rule-text">予約を自動で解放したとき、システムは予約者に、自動で解放したことをメールで知らせる。</span><span class="cov">受入基準 <a class="ref" href="#AC3">AC3</a><span class="cov-uc">場面 <a class="ref" href="#UC3">UC3</a></span></span></div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K6</span></span></div></div></li><li><div class="row c-ok has-tag " id="R9"><div class="row-body"><b class="rid">R9</b><span class="rule-text">自動解放は、人による取消と区別して記録する。自動で解放した予約に、取消した人と取消日時は記録しない。</span><span class="cov">受入基準 <a class="ref" href="#AC3">AC3</a><span class="cov-uc">場面 <a class="ref" href="#UC3">UC3</a></span></span></div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K11</span></span></div></div></li><li><div class="row c-ok has-tag " id="R10"><div class="row-body"><b class="rid">R10</b><span class="rule-text">自動で解放した予約には、自動で解放した日時を記録する。</span><span class="cov">受入基準 <a class="ref" href="#AC3">AC3</a><span class="cov-uc">場面 <a class="ref" href="#UC3">UC3</a></span></span></div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K12</span></span></div></div></li><li><div class="row c-ok has-tag " id="R11"><div class="row-body"><b class="rid">R11</b><span class="rule-text">同じ予約者が、同じ会議室を、前の予約の終了時刻と同じ開始時刻で続けて予約しているとき、前の予約にチェックインが記録されていれば、続く予約にもチェックインを記録する。</span><span class="cov">受入基準 <a class="ref" href="#AC5">AC5</a><span class="cov-uc">場面 <a class="ref" href="#UC2">UC2</a></span></span></div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K13</span></span></div></div></li><li><div class="row c-ok has-tag " id="R12"><div class="row-body"><b class="rid">R12</b><span class="rule-text">前の予約の終了時刻と、次の予約の開始時刻が違うときは、<a class="ref" href="#R11">R11</a> を当てはめない。</span><span class="cov">受入基準 <a class="ref" href="#AC6">AC6</a><span class="cov-uc">場面 <a class="ref" href="#UC2">UC2</a></span></span></div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K15</span></span></div></div></li><li><div class="row c-hyp has-tag " id="R13"><div class="row-body"><b class="rid">R13</b><span class="rule-text"><a class="ref" href="#R11">R11</a> で記録したチェックインには、前の予約から引き継いだことを記録する。</span><span class="cov"><span class="cov-none">受入基準なし</span><span class="cov-uc">場面 <a class="ref" href="#UC2">UC2</a></span></span></div><div class="row-mark"><span class="tag c-hyp"><span class="tag-label">仮置き</span><span class="tag-refs">A9</span></span></div></div></li><li><div class="row c-ok has-tag " id="R14"><div class="row-body"><b class="rid">R14</b><span class="rule-text">チェックインが記録される前なら、予約者と総務担当者は、予約を取り消せる。</span><span class="cov"><span class="cov-none">受入基準なし</span><span class="cov-uc">場面 <a class="ref" href="#UC4">UC4</a></span></span></div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K7</span></span></div></div></li><li><div class="row c-hyp has-tag " id="R15"><div class="row-body"><b class="rid">R15</b><span class="rule-text">記録したチェックインを取り消す操作はない。</span><span class="cov"><span class="cov-none">受入基準なし</span></span></div><div class="row-mark"><span class="tag c-hyp"><span class="tag-label">仮置き</span><span class="tag-refs">K8</span></span></div></div></li><li><div class="row c-hyp has-tag " id="R16"><div class="row-body"><b class="rid">R16</b><span class="rule-text">QR コードから開く画面の URL を共有すれば、会議室から離れた場所でもチェックインできる。システムはこれを防がない。</span><span class="cov"><span class="cov-none">受入基準なし</span></span></div><div class="row-mark"><span class="tag c-hyp"><span class="tag-label">仮置き</span><span class="tag-refs">A11</span></span></div></div></li><li><div class="row c-ok has-tag " id="R17"><div class="row-body"><b class="rid">R17</b><span class="rule-text">チェックインの受付時間内（<a class="ref" href="#R2">R2</a>）にある、まだチェックインのない「有効」の予約が、同じ会議室に 2 件あるとき、システムはチェックインの画面に両方を出し、社員がどちらか 1 件を選ぶ。</span><span class="cov">受入基準 <a class="ref" href="#AC10">AC10</a><span class="cov-uc">場面 <a class="ref" href="#UC2">UC2</a></span></span></div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K17</span></span></div></div></li></ol>
+<section class="sec" id="s5"><h2><span class="sec-n">5</span><span class="sec-t">ルールと制約</span><span class="sec-open">判断待ち 4</span></h2>
+<ol class="rules"><li><div class="row c-ok has-tag " id="R1"><div class="row-body"><b class="rid">R1</b><span class="rule-text">チェックインは、会議室の入口の QR コードをスマートフォンで読んで開いた画面で行う。</span><span class="cov"><span class="cov-none">受入基準なし</span><span class="cov-k">場面</span><a class="chip" href="#UC2">UC2</a></span></div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs">K1</span></span></div></div></li><li><div class="row c-ok has-tag " id="R2"><div class="row-body"><b class="rid">R2</b><span class="rule-text">予約にチェックインできるのは、予約の開始 10 分前から開始 15 分後までである。</span><span class="cov"><span class="cov-k">受入基準</span><a class="chip" href="#AC1">AC1</a><a class="chip" href="#AC9">AC9</a><span class="cov-k">場面</span><a class="chip" href="#UC2">UC2</a></span></div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs">K10</span></span></div></div></li><li><div class="row c-ok has-tag " id="R3"><div class="row-body"><b class="rid">R3</b><span class="rule-text">社内 SSO でログインした社員なら誰でも、予約にチェックインできる。予約者でなくてよい。</span><span class="cov"><span class="cov-k">受入基準</span><a class="chip" href="#AC1">AC1</a><span class="cov-k">場面</span><a class="chip" href="#UC2">UC2</a></span></div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs">K4</span></span></div></div></li><li><div class="row c-ok has-tag " id="R4"><div class="row-body"><b class="rid">R4</b><span class="rule-text">状態が「有効」の予約に、開始 15 分後までにチェックインが記録されなかったとき、システムはその予約の状態を「自動解放」にする。</span><span class="cov"><span class="cov-k">受入基準</span><a class="chip" href="#AC2">AC2</a><a class="chip" href="#AC3">AC3</a><a class="chip" href="#AC6">AC6</a><span class="cov-k">場面</span><a class="chip" href="#UC3">UC3</a></span></div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs">K3</span></span></div></div></li><li><div class="row c-hyp has-tag " id="R5" data-open><div class="row-body"><b class="rid">R5</b><span class="rule-text"><a class="ref" href="#R4">R4</a> の自動解放は、開始 15 分後を過ぎてから 1 分以内に行う。</span><span class="cov"><span class="cov-k">受入基準</span><a class="chip" href="#AC3">AC3</a><a class="chip" href="#AC6">AC6</a><span class="cov-k">場面</span><a class="chip" href="#UC3">UC3</a></span></div><div class="row-mark"><span class="tag c-hyp"><span class="tag-label">仮置き</span><span class="tag-refs">A10</span></span></div></div></li><li><div class="row c-ok has-tag " id="R6"><div class="row-body"><b class="rid">R6</b><span class="rule-text">状態が「自動解放」の予約と時間が重なっていても、新しい予約はできる。</span><span class="cov"><span class="cov-k">受入基準</span><a class="chip" href="#AC4">AC4</a><a class="chip" href="#AC7">AC7</a><span class="cov-k">場面</span><a class="chip" href="#UC1">UC1</a></span></div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs">K5</span></span></div></div></li><li><div class="row c-ok has-tag " id="R7"><div class="row-body"><b class="rid">R7</b><span class="rule-text">予約の開始時刻は、いまの時刻を含む 15 分の区切りの始まりまで、さかのぼってよい。それより前の時刻から始まる予約はできない。</span><span class="cov"><span class="cov-k">受入基準</span><a class="chip" href="#AC7">AC7</a><a class="chip" href="#AC8">AC8</a><span class="cov-k">場面</span><a class="chip" href="#UC1">UC1</a></span></div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs">K14</span></span></div></div></li><li><div class="row c-ok has-tag " id="R8"><div class="row-body"><b class="rid">R8</b><span class="rule-text">予約を自動で解放したとき、システムは予約者に、自動で解放したことをメールで知らせる。</span><span class="cov"><span class="cov-k">受入基準</span><a class="chip" href="#AC3">AC3</a><span class="cov-k">場面</span><a class="chip" href="#UC3">UC3</a></span></div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs">K6</span></span></div></div></li><li><div class="row c-ok has-tag " id="R9"><div class="row-body"><b class="rid">R9</b><span class="rule-text">自動解放は、人による取消と区別して記録する。自動で解放した予約に、取消した人と取消日時は記録しない。</span><span class="cov"><span class="cov-k">受入基準</span><a class="chip" href="#AC3">AC3</a><span class="cov-k">場面</span><a class="chip" href="#UC3">UC3</a></span></div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs">K11</span></span></div></div></li><li><div class="row c-ok has-tag " id="R10"><div class="row-body"><b class="rid">R10</b><span class="rule-text">自動で解放した予約には、自動で解放した日時を記録する。</span><span class="cov"><span class="cov-k">受入基準</span><a class="chip" href="#AC3">AC3</a><span class="cov-k">場面</span><a class="chip" href="#UC3">UC3</a></span></div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs">K12</span></span></div></div></li><li><div class="row c-ok has-tag " id="R11"><div class="row-body"><b class="rid">R11</b><span class="rule-text">同じ予約者が、同じ会議室を、前の予約の終了時刻と同じ開始時刻で続けて予約しているとき、前の予約にチェックインが記録されていれば、続く予約にもチェックインを記録する。</span><span class="cov"><span class="cov-k">受入基準</span><a class="chip" href="#AC5">AC5</a><span class="cov-k">場面</span><a class="chip" href="#UC2">UC2</a></span></div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs">K13</span></span></div></div></li><li><div class="row c-ok has-tag " id="R12"><div class="row-body"><b class="rid">R12</b><span class="rule-text">前の予約の終了時刻と、次の予約の開始時刻が違うときは、<a class="ref" href="#R11">R11</a> を当てはめない。</span><span class="cov"><span class="cov-k">受入基準</span><a class="chip" href="#AC6">AC6</a><span class="cov-k">場面</span><a class="chip" href="#UC2">UC2</a></span></div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs">K15</span></span></div></div></li><li><div class="row c-hyp has-tag " id="R13" data-open><div class="row-body"><b class="rid">R13</b><span class="rule-text"><a class="ref" href="#R11">R11</a> で記録したチェックインには、前の予約から引き継いだことを記録する。</span><span class="cov"><span class="cov-none">受入基準なし</span><span class="cov-k">場面</span><a class="chip" href="#UC2">UC2</a></span></div><div class="row-mark"><span class="tag c-hyp"><span class="tag-label">仮置き</span><span class="tag-refs">A9</span></span></div></div></li><li><div class="row c-ok has-tag " id="R14"><div class="row-body"><b class="rid">R14</b><span class="rule-text">チェックインが記録される前なら、予約者と総務担当者は、予約を取り消せる。</span><span class="cov"><span class="cov-none">受入基準なし</span><span class="cov-k">場面</span><a class="chip" href="#UC4">UC4</a></span></div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs">K7</span></span></div></div></li><li><div class="row c-hyp has-tag " id="R15" data-open><div class="row-body"><b class="rid">R15</b><span class="rule-text">記録したチェックインを取り消す操作はない。</span><span class="cov"><span class="cov-none">受入基準なし</span></span></div><div class="row-mark"><span class="tag c-hyp"><span class="tag-label">仮置き</span><span class="tag-refs">K8</span></span></div></div></li><li><div class="row c-hyp has-tag " id="R16" data-open><div class="row-body"><b class="rid">R16</b><span class="rule-text">QR コードから開く画面の URL を共有すれば、会議室から離れた場所でもチェックインできる。システムはこれを防がない。</span><span class="cov"><span class="cov-none">受入基準なし</span></span></div><div class="row-mark"><span class="tag c-hyp"><span class="tag-label">仮置き</span><span class="tag-refs">A11</span></span></div></div></li><li><div class="row c-ok has-tag " id="R17"><div class="row-body"><b class="rid">R17</b><span class="rule-text">チェックインの受付時間内（<a class="ref" href="#R2">R2</a>）にある、まだチェックインのない「有効」の予約が、同じ会議室に 2 件あるとき、システムはチェックインの画面に両方を出し、社員がどちらか 1 件を選ぶ。</span><span class="cov"><span class="cov-k">受入基準</span><a class="chip" href="#AC10">AC10</a><span class="cov-k">場面</span><a class="chip" href="#UC2">UC2</a></span></div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs">K17</span></span></div></div></li></ol>
 </section>
 
-<section class="sec" id="s6"><h2><span class="sec-n">6</span>状態の移り変わり</h2>
+<section class="sec" id="s6"><h2><span class="sec-n">6</span><span class="sec-t">状態の移り変わり</span></h2>
 <figure class="fig ">
   <div class="diagram" data-mermaid><pre class="mermaid-src">stateDiagram-v2
   [*] --&gt; 有効 : 予約する
@@ -436,10 +425,10 @@ html.no-mermaid .no-mermaid-note { display: block; }
   有効 --&gt; [*]</pre></div>
   <figcaption><span class="fig-n">図 3</span>状態の移り変わり（予約）<span class="fig-src">モデルの「状態の移り変わり（予約）」から</span></figcaption>
 </figure>
-<ul class="list d0"><li><div class="row   "><div class="row-body">予約:</div><div class="row-mark"></div></div><ul class="list d1"><li><div class="row c-ok has-tag "><div class="row-body">（なし）→ 有効（社員が予約する）</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K16</span></span></div></div></li><li><div class="row c-ok has-tag "><div class="row-body">有効 → 取消（予約者か総務担当者が取り消す。チェックインが記録される前）</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K7</span></span></div></div></li><li><div class="row  has-tag "><div class="row-body">有効 → 自動解放（開始 15 分後までにチェックインが記録されない）</div><div class="row-mark"><span class="tag c-from"><span class="tag-refs">（<a class="ref" href="#R4">R4</a>）</span></span></div></div></li><li><div class="row c-ok has-tag "><div class="row-body">チェックインを記録しても、予約の状態は変わらない。</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K16</span></span></div></div></li><li><div class="row c-ok has-tag "><div class="row-body">取消、自動解放からは、ほかの状態に移らない。</div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K16</span></span></div></div></li></ul></li></ul>
+<ul class="list d0"><li><div class="row   "><div class="row-body">予約:</div><div class="row-mark"></div></div><ul class="list d1"><li><div class="row c-ok has-tag "><div class="row-body">（なし）→ 有効（社員が予約する）</div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs">K16</span></span></div></div></li><li><div class="row c-ok has-tag "><div class="row-body">有効 → 取消（予約者か総務担当者が取り消す。チェックインが記録される前）</div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs">K7</span></span></div></div></li><li><div class="row  has-tag "><div class="row-body">有効 → 自動解放（開始 15 分後までにチェックインが記録されない）</div><div class="row-mark"><span class="tag c-from"><span class="tag-refs">（<a class="ref" href="#R4">R4</a>）</span></span></div></div></li><li><div class="row c-ok has-tag "><div class="row-body">チェックインを記録しても、予約の状態は変わらない。</div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs">K16</span></span></div></div></li><li><div class="row c-ok has-tag "><div class="row-body">取消、自動解放からは、ほかの状態に移らない。</div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs">K16</span></span></div></div></li></ul></li></ul>
 </section>
 
-<section class="sec" id="s7"><h2><span class="sec-n">7</span>ユースケース</h2>
+<section class="sec" id="s7"><h2><span class="sec-n">7</span><span class="sec-t">ユースケース</span></h2>
 <figure class="fig ">
   <div class="diagram" data-mermaid><pre class="mermaid-src">flowchart LR
   emp([&quot;社員&quot;])
@@ -465,7 +454,7 @@ html.no-mermaid .no-mermaid-note { display: block; }
   <figcaption><span class="fig-n">図 4</span>誰が、どの操作をするか<span class="fig-src">モデルの「U ユースケース図」から</span></figcaption>
 </figure>
 <article class="uc c-ok" id="UC1">
-  <header class="uc-head"><div class="row c-ok has-tag "><div class="row-body"><b class="rid">UC1</b><span class="uc-name">会議室を予約する</span><span class="uc-actor">社員</span><span class="uc-note">いまある機能で、<a class="ref" href="#R6">R6</a> と <a class="ref" href="#R7">R7</a> で変わる。</span></div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K14</span></span></div></div></header>
+  <header class="uc-head"><div class="row c-ok has-tag "><div class="row-body"><b class="rid">UC1</b><span class="uc-name">会議室を予約する</span><span class="uc-actor">社員</span><span class="uc-note">いまある機能で、<a class="ref" href="#R6">R6</a> と <a class="ref" href="#R7">R7</a> で変わる。</span></div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs">K14</span></span></div></div></header>
   <p class="uc-pre"><span class="k">事前条件</span>なし。</p>
   <h4 class="flow-title">基本の流れ</h4><div class="flow" role="list" aria-label="会議室を予約するの基本の流れ">
   <div class="lane-head lane-actor">社員</div><div class="lane-head lane-sys">システム</div>
@@ -476,7 +465,7 @@ html.no-mermaid .no-mermaid-note { display: block; }
   
 </article>
 <article class="uc c-ok" id="UC2">
-  <header class="uc-head"><div class="row c-ok has-tag "><div class="row-body"><b class="rid">UC2</b><span class="uc-name">チェックインする</span><span class="uc-actor">社員</span></div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K1</span></span></div></div></header>
+  <header class="uc-head"><div class="row c-ok has-tag "><div class="row-body"><b class="rid">UC2</b><span class="uc-name">チェックインする</span><span class="uc-actor">社員</span></div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs">K1</span></span></div></div></header>
   <p class="uc-pre"><span class="k">事前条件</span>社員が、社内 SSO でログインしている。</p>
   <h4 class="flow-title">基本の流れ</h4><div class="flow" role="list" aria-label="チェックインするの基本の流れ">
   <div class="lane-head lane-actor">社員</div><div class="lane-head lane-sys">システム</div>
@@ -490,7 +479,7 @@ html.no-mermaid .no-mermaid-note { display: block; }
   
 </article>
 <article class="uc c-ok" id="UC3">
-  <header class="uc-head"><div class="row c-ok has-tag "><div class="row-body"><b class="rid">UC3</b><span class="uc-name">空予約を自動で解放する</span><span class="uc-actor">時間</span></div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K3</span></span></div></div></header>
+  <header class="uc-head"><div class="row c-ok has-tag "><div class="row-body"><b class="rid">UC3</b><span class="uc-name">空予約を自動で解放する</span><span class="uc-actor">時間</span></div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs">K3</span></span></div></div></header>
   <p class="uc-pre"><span class="k">事前条件</span>状態「有効」の予約が、開始 15 分後を過ぎても、チェックインを持たない。</p>
   <h4 class="flow-title">基本の流れ</h4><div class="flow" role="list" aria-label="空予約を自動で解放するの基本の流れ">
   <div class="lane-head lane-actor">時間</div><div class="lane-head lane-sys">システム</div>
@@ -501,7 +490,7 @@ html.no-mermaid .no-mermaid-note { display: block; }
   
 </article>
 <article class="uc c-ok" id="UC4">
-  <header class="uc-head"><div class="row c-ok has-tag "><div class="row-body"><b class="rid">UC4</b><span class="uc-name">予約を取り消す</span><span class="uc-actor">社員、総務担当者</span><span class="uc-note">いまある機能。</span></div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs">K7</span></span></div></div></header>
+  <header class="uc-head"><div class="row c-ok has-tag "><div class="row-body"><b class="rid">UC4</b><span class="uc-name">予約を取り消す</span><span class="uc-actor">社員、総務担当者</span><span class="uc-note">いまある機能。</span></div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs">K7</span></span></div></div></header>
   <p class="uc-pre"><span class="k">事前条件</span>状態「有効」の予約がある。</p>
   <h4 class="flow-title">基本の流れ</h4><div class="flow" role="list" aria-label="予約を取り消すの基本の流れ">
   <div class="lane-head lane-actor">社員、総務担当者</div><div class="lane-head lane-sys">システム</div>
@@ -513,55 +502,55 @@ html.no-mermaid .no-mermaid-note { display: block; }
 </article>
 </section>
 
-<section class="sec" id="s8"><h2><span class="sec-n">8</span>受入基準</h2>
+<section class="sec" id="s8"><h2><span class="sec-n">8</span><span class="sec-t">受入基準</span><span class="sec-open">判断待ち 4</span></h2>
 <p class="note">日付はすべて 2027-01-12。人名と予約の番号は架空のもの。</p>
 <article class="ac c-ok" id="AC1">
-  <div class="row c-ok has-tag ac-head"><div class="row-body"><b class="rid">AC1</b></div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs"><a class="ref" href="#UC2">UC2</a>, <a class="ref" href="#R2">R2</a>, <a class="ref" href="#R3">R3</a></span></span></div></div>
+  <div class="row c-ok has-tag ac-head"><div class="row-body"><b class="rid">AC1</b></div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs"><a class="ref" href="#UC2">UC2</a>, <a class="ref" href="#R2">R2</a>, <a class="ref" href="#R3">R3</a></span></span></div></div>
   <dl class="gwt"><div class="gwt-row"><dt><span class="gwt-k">Given</span><span class="gwt-jp">前提</span></dt><dd>7F-A に、予約者が山田 太郎、10:00〜11:00 の「有効」の予約 #1201 がある。チェックインはない。いまは 9:55 である。</dd></div><div class="gwt-row"><dt><span class="gwt-k">When</span><span class="gwt-jp">操作</span></dt><dd>山田 太郎が、7F-A の入口の QR コードを読み、#1201 にチェックインする。</dd></div><div class="gwt-row"><dt><span class="gwt-k">Then</span><span class="gwt-jp">結果</span></dt><dd>#1201 に、日時 9:55、チェックインした社員 山田 太郎のチェックインが記録される。#1201 の状態は「有効」のままである。</dd></div></dl>
   
 </article>
 <article class="ac c-ok" id="AC2">
-  <div class="row c-ok has-tag ac-head"><div class="row-body"><b class="rid">AC2</b></div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs"><a class="ref" href="#UC3">UC3</a>, <a class="ref" href="#R4">R4</a></span></span></div></div>
+  <div class="row c-ok has-tag ac-head"><div class="row-body"><b class="rid">AC2</b></div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs"><a class="ref" href="#UC3">UC3</a>, <a class="ref" href="#R4">R4</a></span></span></div></div>
   <dl class="gwt"><div class="gwt-row"><dt><span class="gwt-k">Given</span><span class="gwt-jp">前提</span></dt><dd><a class="ref" href="#AC1">AC1</a> のあとである。</dd></div><div class="gwt-row"><dt><span class="gwt-k">When</span><span class="gwt-jp">操作</span></dt><dd>10:16 になる。</dd></div><div class="gwt-row"><dt><span class="gwt-k">Then</span><span class="gwt-jp">結果</span></dt><dd>#1201 の状態は「有効」のままである。</dd></div></dl>
   
 </article>
-<article class="ac c-hyp" id="AC3">
-  <div class="row c-hyp has-tag ac-head"><div class="row-body"><b class="rid">AC3</b></div><div class="row-mark"><span class="tag c-hyp"><span class="tag-label">仮置き</span><span class="tag-refs"><a class="ref" href="#UC3">UC3</a>, <a class="ref" href="#R4">R4</a>, <a class="ref" href="#R5">R5</a>, <a class="ref" href="#R8">R8</a>, <a class="ref" href="#R9">R9</a>, <a class="ref" href="#R10">R10</a></span></span></div></div>
+<article class="ac c-hyp" id="AC3" data-open>
+  <div class="row c-hyp has-tag ac-head" data-open><div class="row-body"><b class="rid">AC3</b></div><div class="row-mark"><span class="tag c-hyp"><span class="tag-label">仮置き</span><span class="tag-refs"><a class="ref" href="#UC3">UC3</a>, <a class="ref" href="#R4">R4</a>, <a class="ref" href="#R5">R5</a>, <a class="ref" href="#R8">R8</a>, <a class="ref" href="#R9">R9</a>, <a class="ref" href="#R10">R10</a></span></span></div></div>
   <dl class="gwt"><div class="gwt-row"><dt><span class="gwt-k">Given</span><span class="gwt-jp">前提</span></dt><dd>7F-B に、予約者が中村 美咲、14:00〜15:00 の「有効」の予約 #1202 がある。チェックインはない。</dd></div><div class="gwt-row"><dt><span class="gwt-k">When</span><span class="gwt-jp">操作</span></dt><dd>14:16 になる。</dd></div><div class="gwt-row"><dt><span class="gwt-k">Then</span><span class="gwt-jp">結果</span></dt><dd>#1202 の状態が「自動解放」になり、自動で解放した日時が記録されている。取消した人は記録されていない。中村 美咲に、自動で解放したことを知らせるメールが送られている。</dd></div></dl>
   
 </article>
 <article class="ac c-ok" id="AC4">
-  <div class="row c-ok has-tag ac-head"><div class="row-body"><b class="rid">AC4</b></div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs"><a class="ref" href="#UC1">UC1</a>, <a class="ref" href="#R6">R6</a></span></span></div></div>
+  <div class="row c-ok has-tag ac-head"><div class="row-body"><b class="rid">AC4</b></div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs"><a class="ref" href="#UC1">UC1</a>, <a class="ref" href="#R6">R6</a></span></span></div></div>
   <dl class="gwt"><div class="gwt-row"><dt><span class="gwt-k">Given</span><span class="gwt-jp">前提</span></dt><dd><a class="ref" href="#AC3">AC3</a> のあとである。いまは 14:20 である。</dd></div><div class="gwt-row"><dt><span class="gwt-k">When</span><span class="gwt-jp">操作</span></dt><dd>高橋 健が、7F-B を 14:30〜15:00 で予約する。</dd></div><div class="gwt-row"><dt><span class="gwt-k">Then</span><span class="gwt-jp">結果</span></dt><dd>予約を受け付け、状態「有効」の予約ができる。</dd></div></dl>
   
 </article>
 <article class="ac c-ok" id="AC5">
-  <div class="row c-ok has-tag ac-head"><div class="row-body"><b class="rid">AC5</b></div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs"><a class="ref" href="#UC2">UC2</a>, <a class="ref" href="#R11">R11</a></span></span></div></div>
+  <div class="row c-ok has-tag ac-head"><div class="row-body"><b class="rid">AC5</b></div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs"><a class="ref" href="#UC2">UC2</a>, <a class="ref" href="#R11">R11</a></span></span></div></div>
   <dl class="gwt"><div class="gwt-row"><dt><span class="gwt-k">Given</span><span class="gwt-jp">前提</span></dt><dd>7F-A に、予約者が山田 太郎の「有効」の予約 #1204（10:00〜11:00）と #1205（11:00〜12:00）がある。どちらにもチェックインはない。いまは 9:55 である。</dd></div><div class="gwt-row"><dt><span class="gwt-k">When</span><span class="gwt-jp">操作</span></dt><dd>山田 太郎が、#1204 にチェックインする。</dd></div><div class="gwt-row"><dt><span class="gwt-k">Then</span><span class="gwt-jp">結果</span></dt><dd>#1204 と #1205 の両方にチェックインが記録される。11:16 になっても、#1205 の状態は「有効」のままである。</dd></div></dl>
   
 </article>
-<article class="ac c-hyp" id="AC6">
-  <div class="row c-hyp has-tag ac-head"><div class="row-body"><b class="rid">AC6</b></div><div class="row-mark"><span class="tag c-hyp"><span class="tag-label">仮置き</span><span class="tag-refs"><a class="ref" href="#UC2">UC2</a>, <a class="ref" href="#R4">R4</a>, <a class="ref" href="#R5">R5</a>, <a class="ref" href="#R12">R12</a></span></span></div></div>
+<article class="ac c-hyp" id="AC6" data-open>
+  <div class="row c-hyp has-tag ac-head" data-open><div class="row-body"><b class="rid">AC6</b></div><div class="row-mark"><span class="tag c-hyp"><span class="tag-label">仮置き</span><span class="tag-refs"><a class="ref" href="#UC2">UC2</a>, <a class="ref" href="#R4">R4</a>, <a class="ref" href="#R5">R5</a>, <a class="ref" href="#R12">R12</a></span></span></div></div>
   <dl class="gwt"><div class="gwt-row"><dt><span class="gwt-k">Given</span><span class="gwt-jp">前提</span></dt><dd>7F-A に、予約者が山田 太郎の「有効」の予約 #1204（10:00〜11:00）と #1209（11:15〜12:00）がある。いまは 9:55 である。</dd></div><div class="gwt-row"><dt><span class="gwt-k">When</span><span class="gwt-jp">操作</span></dt><dd>山田 太郎が、#1204 にチェックインする。そのあと #1209 には誰もチェックインしない。</dd></div><div class="gwt-row"><dt><span class="gwt-k">Then</span><span class="gwt-jp">結果</span></dt><dd>#1209 にはチェックインが記録されない。11:31 までに、#1209 の状態が「自動解放」になる。</dd></div></dl>
   
 </article>
 <article class="ac c-ok" id="AC7">
-  <div class="row c-ok has-tag ac-head"><div class="row-body"><b class="rid">AC7</b></div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs"><a class="ref" href="#UC1">UC1</a>, <a class="ref" href="#R6">R6</a>, <a class="ref" href="#R7">R7</a></span></span></div></div>
+  <div class="row c-ok has-tag ac-head"><div class="row-body"><b class="rid">AC7</b></div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs"><a class="ref" href="#UC1">UC1</a>, <a class="ref" href="#R6">R6</a>, <a class="ref" href="#R7">R7</a></span></span></div></div>
   <dl class="gwt"><div class="gwt-row"><dt><span class="gwt-k">Given</span><span class="gwt-jp">前提</span></dt><dd>7F-C の、予約者が佐々木 由美、16:00〜17:00 の予約 #1206 の状態が「自動解放」である。いまは 16:16 である。</dd></div><div class="gwt-row"><dt><span class="gwt-k">When</span><span class="gwt-jp">操作</span></dt><dd>小林 翔が、7F-C を 16:15〜16:45 で予約する。</dd></div><div class="gwt-row"><dt><span class="gwt-k">Then</span><span class="gwt-jp">結果</span></dt><dd>予約を受け付け、状態「有効」の予約ができる。</dd></div></dl>
   
 </article>
 <article class="ac c-ok" id="AC8">
-  <div class="row c-ok has-tag ac-head"><div class="row-body"><b class="rid">AC8</b></div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs"><a class="ref" href="#UC1">UC1</a>, <a class="ref" href="#R7">R7</a></span></span></div></div>
+  <div class="row c-ok has-tag ac-head"><div class="row-body"><b class="rid">AC8</b></div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs"><a class="ref" href="#UC1">UC1</a>, <a class="ref" href="#R7">R7</a></span></span></div></div>
   <dl class="gwt"><div class="gwt-row"><dt><span class="gwt-k">Given</span><span class="gwt-jp">前提</span></dt><dd>いまは 16:16 である。</dd></div><div class="gwt-row"><dt><span class="gwt-k">When</span><span class="gwt-jp">操作</span></dt><dd>小林 翔が、空いている会議室を 16:00〜16:30 で予約する。</dd></div><div class="gwt-row"><dt><span class="gwt-k">Then</span><span class="gwt-jp">結果</span></dt><dd>予約は受け付けられない。</dd></div></dl>
   
 </article>
 <article class="ac c-ok" id="AC9">
-  <div class="row c-ok has-tag ac-head"><div class="row-body"><b class="rid">AC9</b></div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs"><a class="ref" href="#UC2">UC2</a>, <a class="ref" href="#R2">R2</a></span></span></div></div>
+  <div class="row c-ok has-tag ac-head"><div class="row-body"><b class="rid">AC9</b></div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs"><a class="ref" href="#UC2">UC2</a>, <a class="ref" href="#R2">R2</a></span></span></div></div>
   <dl class="gwt"><div class="gwt-row"><dt><span class="gwt-k">Given</span><span class="gwt-jp">前提</span></dt><dd>7F-A に、10:00〜11:00 の「有効」の予約 #1201 だけがある。いまは 9:45 である。</dd></div><div class="gwt-row"><dt><span class="gwt-k">When</span><span class="gwt-jp">操作</span></dt><dd>社員が、7F-A の入口の QR コードを読む。</dd></div><div class="gwt-row"><dt><span class="gwt-k">Then</span><span class="gwt-jp">結果</span></dt><dd>チェックインできる予約は出ず、チェックインはできない。理由が表示される。</dd></div></dl>
   
 </article>
 <article class="ac c-ok" id="AC10">
-  <div class="row c-ok has-tag ac-head"><div class="row-body"><b class="rid">AC10</b></div><div class="row-mark"><span class="tag c-ok"><span class="tag-label">確認済み</span><span class="tag-refs"><a class="ref" href="#UC2">UC2</a>, <a class="ref" href="#R17">R17</a></span></span></div></div>
+  <div class="row c-ok has-tag ac-head"><div class="row-body"><b class="rid">AC10</b></div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs"><a class="ref" href="#UC2">UC2</a>, <a class="ref" href="#R17">R17</a></span></span></div></div>
   <dl class="gwt"><div class="gwt-row"><dt><span class="gwt-k">Given</span><span class="gwt-jp">前提</span></dt><dd>7F-D に、10:00〜10:15 の「有効」の予約 #1210 と、10:15〜11:00 の「有効」の予約 #1211 がある（予約者は別の社員）。どちらにもチェックインはない。いまは 10:08 である。</dd></div><div class="gwt-row"><dt><span class="gwt-k">When</span><span class="gwt-jp">操作</span></dt><dd>社員が、7F-D の入口の QR コードを読む。</dd></div><div class="gwt-row"><dt><span class="gwt-k">Then</span><span class="gwt-jp">結果</span></dt><dd>画面に #1210 と #1211 の両方が出る。社員が #1211 を選んでチェックインすると、#1211 にだけチェックインが記録される。</dd></div></dl>
   
 </article>
@@ -660,7 +649,7 @@ html.no-mermaid .no-mermaid-note { display: block; }
 </details>
 </section>
 
-<section class="sec" id="s9"><h2><span class="sec-n">9</span>既存システムとの関係</h2>
+<section class="sec" id="s9"><h2><span class="sec-n">9</span><span class="sec-t">既存システムとの関係</span></h2>
 <div class="sub"><h3>現状（as-is.md にある、コードで確かめた事実）</h3><ul class="list d0"><li><div class="row   "><div class="row-body">予約の状態は「有効（<code>active</code>）」と「取消（<code>cancelled</code>）」の 2 つだけである。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body">会議室が使われたかどうかを記録する仕組みはない。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body">時刻で動く処理（定期実行のジョブ）はない。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body">参加者の一覧は持っていない。招待のメールは予約者にだけ送る。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body">時間の重なりの判定は、状態が <code>active</code> の予約だけを数えている。</div><div class="row-mark"></div></div></li></ul></div>
 <div class="sub"><h3>触る場所</h3><ul class="list d0"><li><div class="row   "><div class="row-body"><span class="lbl"><code>src/reservations/</code>:</span>チェックイン、自動解放、引き継ぎを足す。開始時刻の確かめ方を <a class="ref" href="#R7">R7</a> に合わせて変える。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body"><span class="lbl"><code>db/migrations/</code>:</span>状態の値と、チェックインの記録、自動解放日時を足す。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body"><span class="lbl"><code>src/notify/mailer.js</code>:</span>自動解放のメールを足す。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body">定期実行の仕組みを、新しく足す（<a class="ref" href="#R5">R5</a>）。</div><div class="row-mark"></div></div></li></ul></div>
 <div class="sub"><h3>守る決まり</h3><ul class="list d0"><li><div class="row   "><div class="row-body">サービスは <code>src/&lt;領域&gt;/</code> にクラスで置き、使うものをコンストラクタで受け取る。時刻は <code>clock</code> として受け取る（<code>ReservationService</code> と同じ）。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body">結果は <code>{ ok, errors }</code> で返し、理由は大文字のコード（例: <code>OVERLAP</code>）にする。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body">テストは <code>node:test</code> で書き、<code>TZ=Asia/Tokyo</code> で動かす。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body">予約、予約者、会議室、取消のコード上の名前は、既存の <code>Reservation</code>、<code>organizerEmail</code>、<code>Room</code>、<code>cancelled</code> を使う。</div><div class="row-mark"></div></div></li></ul></div>
@@ -746,14 +735,14 @@ html.no-mermaid .no-mermaid-note { display: block; }
 </figure></div></details>
 </section>
 
-<section class="sec" id="s10"><h2><span class="sec-n">10</span>未確定事項と仮定</h2>
-<div class="open open-before"><h3>実装の前に確かめること</h3><p class="open-sub">答えが出るまで、関係する部分を実装しない</p><ul class="list d0"><li><div class="row c-unv has-tag "><div class="row-body"><b class="rid">Q5</b> チェックインが記録された予約を、予約者と総務担当者が取り消せるか（早く終わったので空けたい場面）。聞く相手: 総務。答えが出るまで、取消の処理には手を入れない（いまの処理のままだと、チェックインのあとでも取り消せる）。</div><div class="row-mark"><span class="tag c-unv"><span class="tag-label">未確認</span></span></div></div></li></ul></div>
-<div class="open open-assume"><h3>仮定のまま実装してよいこと</h3><p class="open-sub">違っていたときに直しやすい形で実装する</p><ul class="list d0"><li><div class="row c-hyp has-tag "><div class="row-body"><b class="rid">R5</b> 自動解放は、開始 15 分後を過ぎてから 1 分以内に行う。違っていた場合: 定期実行の間隔だけが変わる。間隔を 1 か所で持つ。</div><div class="row-mark"><span class="tag c-hyp"><span class="tag-label">仮置き</span><span class="tag-refs">A10</span></span></div></div></li><li><div class="row c-hyp has-tag "><div class="row-body"><b class="rid">R13</b> 引き継いだチェックインには、引き継いだことを記録する。違っていた場合: 記録する項目が 1 つ減る。</div><div class="row-mark"><span class="tag c-hyp"><span class="tag-label">仮置き</span><span class="tag-refs">A9</span></span></div></div></li><li><div class="row c-hyp has-tag "><div class="row-body"><b class="rid">R15</b> チェックインを取り消す操作はない。確認する相手: 総務。違っていた場合: 取り消す操作と、取り消したあと自動解放の対象に戻すかを決める必要がある。</div><div class="row-mark"><span class="tag c-hyp"><span class="tag-label">仮置き</span><span class="tag-refs">K8</span></span></div></div></li><li><div class="row c-hyp has-tag "><div class="row-body"><b class="rid">R16</b> URL を共有すれば離れた場所からチェックインできるが、防がない。確認する相手: 総務。違っていた場合: その場にいることを確かめる仕組みが要り、範囲が広がる。</div><div class="row-mark"><span class="tag c-hyp"><span class="tag-label">仮置き</span><span class="tag-refs">A11</span></span></div></div></li></ul></div>
+<section class="sec" id="s10"><h2><span class="sec-n">10</span><span class="sec-t">未確定事項と仮定</span><span class="sec-open is-unv">判断待ち 5</span></h2>
+<div class="open open-before"><h3>実装の前に確かめること</h3><p class="open-sub">答えが出るまで、関係する部分を実装しない</p><ul class="list d0"><li><div class="row c-unv has-tag " id="o-Q5" data-open><div class="row-body"><b class="rid">Q5</b> チェックインが記録された予約を、予約者と総務担当者が取り消せるか（早く終わったので空けたい場面）。聞く相手: 総務。答えが出るまで、取消の処理には手を入れない（いまの処理のままだと、チェックインのあとでも取り消せる）。</div><div class="row-mark"><span class="tag c-unv"><span class="tag-label">未確認</span></span></div></div></li></ul></div>
+<div class="open open-assume"><h3>仮定のまま実装してよいこと</h3><p class="open-sub">違っていたときに直しやすい形で実装する</p><ul class="list d0"><li><div class="row c-hyp has-tag " id="o-R5" data-open><div class="row-body"><b class="rid">R5</b> 自動解放は、開始 15 分後を過ぎてから 1 分以内に行う。違っていた場合: 定期実行の間隔だけが変わる。間隔を 1 か所で持つ。</div><div class="row-mark"><span class="tag c-hyp"><span class="tag-label">仮置き</span><span class="tag-refs">A10</span></span></div></div></li><li><div class="row c-hyp has-tag " id="o-R13" data-open><div class="row-body"><b class="rid">R13</b> 引き継いだチェックインには、引き継いだことを記録する。違っていた場合: 記録する項目が 1 つ減る。</div><div class="row-mark"><span class="tag c-hyp"><span class="tag-label">仮置き</span><span class="tag-refs">A9</span></span></div></div></li><li><div class="row c-hyp has-tag " id="o-R15" data-open><div class="row-body"><b class="rid">R15</b> チェックインを取り消す操作はない。確認する相手: 総務。違っていた場合: 取り消す操作と、取り消したあと自動解放の対象に戻すかを決める必要がある。</div><div class="row-mark"><span class="tag c-hyp"><span class="tag-label">仮置き</span><span class="tag-refs">K8</span></span></div></div></li><li><div class="row c-hyp has-tag " id="o-R16" data-open><div class="row-body"><b class="rid">R16</b> URL を共有すれば離れた場所からチェックインできるが、防がない。確認する相手: 総務。違っていた場合: その場にいることを確かめる仕組みが要り、範囲が広がる。</div><div class="row-mark"><span class="tag c-hyp"><span class="tag-label">仮置き</span><span class="tag-refs">A11</span></span></div></div></li></ul></div>
 <div class="open open-other"><h3>受入基準がまだないもの</h3><ul class="list d0"><li><div class="row   "><div class="row-body"><a class="ref" href="#R13">R13</a>（引き継ぎの記録）。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body"><a class="ref" href="#R14">R14</a>（チェックイン前の取消）。いまの取消のテストはあるが、チェックインと組み合わせた受入基準はない。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body"><a class="ref" href="#R15">R15</a>、<a class="ref" href="#R16">R16</a>。</div><div class="row-mark"></div></div></li></ul></div>
 <div class="open open-other"><h3>英語名が未確定の用語</h3><ul class="list d0"><li><div class="row   "><div class="row-body"><span class="lbl">チェックイン（候補:</span>CheckIn）。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body"><span class="lbl">自動解放（候補:</span>状態の値 <code>released</code>）。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body">引き継ぎ（候補なし）。</div><div class="row-mark"></div></div></li></ul></div>
 </section>
 
-<section class="sec" id="s11"><h2><span class="sec-n">11</span>変更履歴</h2>
+<section class="sec" id="s11"><h2><span class="sec-n">11</span><span class="sec-t">変更履歴</span></h2>
 <ul class="list d0"><li><div class="row   "><div class="row-body"><span class="lbl">版 1（2026-12-17）:</span>初版。</div><div class="row-mark"></div></div></li></ul>
 </section>
 
@@ -762,18 +751,62 @@ html.no-mermaid .no-mermaid-note { display: block; }
   <p>直すときは、このページではなくモデルと spec.md を直し、このページを作り直してください。spec.md の SHA-256: <code>357ed431c421</code></p>
   <p class="no-mermaid-note">図を描けませんでした。Mermaid を読み込めなかったため、図のもとの記述をそのまま表示しています。ネットワークにつながった状態で開くか、<code>--inline-mermaid</code> を付けて作り直してください。</p>
 </footer>
+</div>
 </main>
+<aside class="panel" id="review" aria-label="レビューで見るところ">
+  <section class="pn-block" aria-label="確度の内訳">
+  <h2 class="pn-h">確度の内訳<span class="n">51 行</span></h2>
+  <div class="bar" role="img" aria-label="確認済み 43 件、仮置き 7 件、未確認 1 件"><span class="bar-seg c-ok" style="flex-grow:43" title="確認済み 43 件"></span><span class="bar-seg c-hyp" style="flex-grow:7" title="仮置き 7 件"></span><span class="bar-seg c-unv" style="flex-grow:1" title="未確認 1 件"></span></div>
+  <ul class="legend"><li class="c-ok"><span class="sw" aria-hidden="true"></span><span>確認済み</span><b>43</b></li><li class="c-hyp"><span class="sw" aria-hidden="true"></span><span>仮置き</span><b>7</b></li><li class="c-unv"><span class="sw" aria-hidden="true"></span><span>未確認</span><b>1</b></li></ul>
+  <p class="pn-note">確度の付いた行の数。「未確定事項と仮定」の章からは、ほかの章にない項目（質問など）だけを数えている。左の目次の数は章ごとに数えるので、この章にはほかの章と重なる行も入る。</p>
+</section>
+  <section class="pn-block pn-before">
+  <h2 class="pn-h">実装の前に確かめること<span class="n">1 件</span></h2>
+  <ol class="pn-list"><li><a class="pn-item c-unv" href="#o-Q5"><b class="rid">Q5</b><span>チェックインが記録された予約を、予約者と総務担当者が取り消せるか（早く終わったので空けたい場面）。…</span></a></li></ol>
+</section>
+<section class="pn-block pn-assume">
+  <h2 class="pn-h">仮定のまま実装すること<span class="n">4 件</span></h2>
+  <ol class="pn-list"><li><a class="pn-item c-hyp" href="#R5"><b class="rid">R5</b><span>自動解放は、開始 15 分後を過ぎてから 1 分以内に行う。…</span></a></li><li><a class="pn-item c-hyp" href="#R13"><b class="rid">R13</b><span>引き継いだチェックインには、引き継いだことを記録する。…</span></a></li><li><a class="pn-item c-hyp" href="#R15"><b class="rid">R15</b><span>チェックインを取り消す操作はない。…</span></a></li><li><a class="pn-item c-hyp" href="#R16"><b class="rid">R16</b><span>URL を共有すれば離れた場所からチェックインできるが、防がない。…</span></a></li></ol>
+</section>
+<section class="pn-block pn-noac">
+  <h2 class="pn-h">受入基準の根拠にないルール<span class="n">5 件</span></h2>
+  <p class="chips"><a class="chip" href="#R1">R1</a><a class="chip" href="#R13">R13</a><a class="chip" href="#R14">R14</a><a class="chip" href="#R15">R15</a><a class="chip" href="#R16">R16</a></p><p class="pn-note">どの受入基準（AC）の根拠にも挙がっていない R。場面（UC）の流れでは使われていることがある。</p>
+</section>
+<p class="pn-note pn-foot">上の 2 つは「<a href="#s10">未確定事項と仮定</a>」の各項目の、最初の文の抜粋です。</p>
+</aside>
 </div>
 <!--sudo:mermaid--><script src="https://cdn.jsdelivr.net/npm/@mermaid-js/tiny@12.4.1/dist/mermaid.tiny.js" integrity="sha384-x9RSAz8mJeMvH9PLlc62l/dxoYhNFVxs+Mpv1tFWF6M0TfP4Os3TMf6OsdbUXe0x" crossorigin="anonymous"></script><!--/sudo:mermaid-->
 <script>
 
 (function () {
-  var toc = document.querySelector(".toc-d");
-  if (toc && window.matchMedia("(max-width: 1080px)").matches) toc.open = false;
-  if (toc) toc.addEventListener("toggle", function () { if (!toc.open && !window.matchMedia("(max-width: 1080px)").matches) toc.open = true; });
-  if (toc) toc.addEventListener("click", function (e) { if (e.target.closest("a") && window.matchMedia("(max-width: 1080px)").matches) toc.open = false; });
-  var t = document.getElementById("focus-toggle");
-  if (t) t.addEventListener("change", function () { document.body.classList.toggle("focus-open", t.checked); });
+  // 表示の切り替え（すべて / 判断待ちだけ）
+  document.querySelectorAll('.filter input[name="view"]').forEach(function (r) {
+    r.addEventListener("change", function () { document.body.classList.toggle("only-open", r.value === "open" && r.checked); });
+  });
+  // いま読んでいる章を、左の目次で示す（上の帯のすぐ下を過ぎた、最後の章）
+  var links = {};
+  document.querySelectorAll(".nav a").forEach(function (a) { links[a.getAttribute("href").slice(1)] = a; });
+  var secs = Array.prototype.slice.call(document.querySelectorAll("main .sec"));
+  var ticking = false;
+  function mark() {
+    ticking = false;
+    var cur = secs.length ? secs[0].id : null;
+    var atEnd = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
+    secs.forEach(function (s) {
+      if (s.offsetParent === null) return;
+      var top = s.getBoundingClientRect().top;
+      // 最下端まで来たら、画面に頭が見えている最後の章を「いま」とする（最後の章は上まで届かないため）
+      if (top < 140 || (atEnd && top < window.innerHeight)) cur = s.id;
+    });
+    Object.keys(links).forEach(function (k) {
+      var on = k === cur;
+      links[k].classList.toggle("is-current", on);
+      if (on) links[k].setAttribute("aria-current", "location"); else links[k].removeAttribute("aria-current");
+    });
+  }
+  window.addEventListener("scroll", function () { if (!ticking) { ticking = true; requestAnimationFrame(mark); } }, { passive: true });
+  window.addEventListener("hashchange", mark);
+  mark();
   // 印刷するときは、閉じている部分も開いて出す
   window.addEventListener("beforeprint", function () {
     document.querySelectorAll("details").forEach(function (d) { if (!d.open) { d.dataset.printOpened = "1"; d.open = true; } });
@@ -793,22 +826,26 @@ html.no-mermaid .no-mermaid-note { display: block; }
     fontFamily: v("--sans"),
     themeVariables: {
       fontFamily: v("--sans"),
-      fontSize: "14px",
-      background: "#FFFFFF",
+      fontSize: "15px",
+      background: v("--fig"),
       primaryColor: "#FFFFFF",
       primaryBorderColor: v("--ink"),
       primaryTextColor: v("--ink"),
-      secondaryColor: "#F3F5F5",
-      tertiaryColor: "#F7F8F8",
+      secondaryColor: "#EEF1F5",
+      tertiaryColor: "#FFFFFF",
       lineColor: v("--ink-2"),
       textColor: v("--ink"),
-      clusterBkg: "#F7F8F8",
-      clusterBorder: v("--rule"),
-      noteBkgColor: "#FFF8D6",
-      noteBorderColor: "#C9B458",
-      edgeLabelBackground: "#FFFFFF"
+      clusterBkg: "#FFFFFF",
+      clusterBorder: "#C3CAD3",
+      noteBkgColor: "#FFF6D6",
+      noteBorderColor: "#D8BE6A",
+      noteTextColor: v("--ink"),
+      edgeLabelBackground: v("--fig"),
+      classText: v("--ink")
     },
-    flowchart: { htmlLabels: true, curve: "basis" }
+    flowchart: { htmlLabels: true, curve: "basis", padding: 14, nodeSpacing: 48, rankSpacing: 56 },
+    class: { padding: 10 },
+    state: { padding: 10 }
   });
   var n = 0, failed = 0;
   (async function () {
