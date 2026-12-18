@@ -90,7 +90,8 @@ test("open returns a loopback URL with a sanitized, lower-case board id and a to
     await board.update({ diagrams: [{ id: "S", kind: "S", mermaid: "flowchart TB\n  a --> b" }] });
     const again = await openBoard("equipment-lending");
     assert.equal((await again.get()).diagrams.length, 1);
-    assert.match(again.opened.status, /^図 1 枚 \/ 未確認 0 件$/);
+    // A draft with nothing on it counts as unconfirmed until someone checks it.
+    assert.match(again.opened.status, /^図 1 枚 \/ 未確認 1 件$/);
 });
 
 test("refuses requests without the token, from another origin, or for another host", async () => {
@@ -257,11 +258,12 @@ test("submit sends one prompt with answers, verdicts and the comment", async () 
     assert.ok(prompt.includes("（0〜3 問。なければ出さない）"));
     assert.ok(prompt.includes("細部は質問にせず、暫定値の一覧にする。"));
     assert.ok(!prompt.includes("2〜3 問"));
+    assert.ok(!prompt.includes("この図で合っている"), "no word on checked drawings when none was checked");
     // The next questions go on the board, not only in the chat, and without a その他 choice.
     assert.ok(prompt.includes("update_board の questions でボードに出す"));
     assert.ok(prompt.includes("チャットにだけ書かない。"));
     assert.ok(prompt.includes("選択肢に「その他」「どれでもない」は入れない"));
-    assert.deepEqual((await board.get()).pendingUserInput, { answers: [], assumptions: [] });
+    assert.deepEqual((await board.get()).pendingUserInput, { answers: [], assumptions: [], diagrams: [] });
 
     const sentBefore = session.sent.length;
     assert.equal((await board.post("/api/submit", { comment: "" })).status, 409, "nothing to send");
@@ -347,7 +349,7 @@ test("rewording an assumption or a question drops what the person said about the
     const a1 = state.assumptions.find((a) => a.id === "A1");
     assert.deepEqual([a1.text, a1.status, a1.statusBy], ["社員はチャットから申請する", "hypothesis", "agent"]);
     assert.deepEqual(state.questions.map((q) => q.answer), [null, null]);
-    assert.deepEqual(state.pendingUserInput, { answers: [], assumptions: [] });
+    assert.deepEqual(state.pendingUserInput, { answers: [], assumptions: [], diagrams: [] });
 
     // Sending the same wording again changes nothing.
     await board.post("/api/assumption", { id: "A1", status: "rejected", comment: "画面から" });
@@ -427,6 +429,64 @@ test("a question asked anew under an id that was closed is shown again, not file
     assert.equal((await board.get()).questions[0].closed, true);
 });
 
+test("a draft with nothing to judge on it: the agent is told, and the person can check the drawing as a whole", async () => {
+    const board = await openBoard("bare");
+    const drawn = await board.update({
+        diagrams: [
+            { id: "S", kind: "S", title: "範囲", mermaid: "flowchart TB\n  a --> b" },
+            { id: "S-asis", kind: "S", title: "現状", asIs: true, mermaid: "flowchart TB\n  a" },
+            { id: "U", kind: "U", title: "操作", mermaid: "flowchart TB\n  u" },
+        ],
+        assumptions: [{ id: "A1", ref: "U", text: "社員だけが申請する" }],
+    });
+    const bare = drawn.warnings.filter((w) => /人が判定できる仮定も質問も付いていません/.test(w));
+    assert.equal(bare.length, 1, "only the new draft with nothing on it; not a reading of the code, not U");
+    assert.match(bare[0], /^図 "S" には/);
+
+    // A draft with nothing on it is unconfirmed until checked; a reading of the code is not.
+    assert.deepEqual([drawn.counts.drafts, drawn.counts.open], [1, 2]);
+
+    const s = (await board.get()).diagrams.find((d) => d.id === "S");
+    // Checking and unchecking before any send leaves nothing to send.
+    await board.post("/api/diagram-check", { id: "S", ok: true, rev: s.rev });
+    await board.post("/api/diagram-check", { id: "S", ok: false });
+    assert.deepEqual((await board.get()).pendingUserInput.diagrams, []);
+    assert.equal((await board.post("/api/diagram-check", { id: "S", ok: true, rev: s.rev + 1 })).status, 409, "a check of a drawing since redrawn");
+    assert.equal((await board.post("/api/diagram-check", { id: "S", ok: true })).status, 409, "a check names the drawing it is of");
+    assert.equal((await board.post("/api/diagram-check", { id: "nope", ok: true })).status, 404);
+    assert.equal((await board.post("/api/diagram-check", { id: "S", ok: true, rev: s.rev })).status, 200);
+    let state = await board.get();
+    assert.deepEqual(state.pendingUserInput.diagrams, [{ id: "S", title: "範囲", ok: true }]);
+    assert.deepEqual([state.counts.drafts, state.counts.open], [0, 1]);
+
+    const res = await board.post("/api/submit", {});
+    assert.deepEqual(await res.json(), { ok: true, sent: 1 });
+    const { prompt } = session.sent.at(-1);
+    assert.ok(prompt.includes("## 図の確認（仮定も質問も付いていない図）\n- [S] 範囲 → この図で合っている"));
+    assert.ok(prompt.includes("「この図で合っている」とされた図は"));
+    assert.deepEqual((await board.get()).pendingUserInput.diagrams, []);
+
+    // Redrawing a drawing whose check the agent has: the check goes, and the agent is told.
+    const redraw = await board.update({ diagrams: [{ id: "S", kind: "S", mermaid: "flowchart TB\n  a --> c" }] });
+    assert.ok(redraw.warnings.some((w) => /^図 "S" は、人が「この図で合っている」と確かめていましたが、描き直したので/.test(w)));
+    state = await board.get();
+    const redrawn = state.diagrams.find((d) => d.id === "S");
+    assert.deepEqual([redrawn.okRev, redrawn.unsent, state.pendingUserInput.diagrams], [null, false, []]);
+
+    // Taking a check back is sent too, and stays to send even once the agent hangs an
+    // assumption on the drawing.
+    await board.post("/api/diagram-check", { id: "S", ok: true, rev: redrawn.rev });
+    await board.post("/api/submit", {});
+    await board.post("/api/diagram-check", { id: "S", ok: false });
+    await board.update({ assumptions: [{ id: "A2", ref: "S", text: "総務が承認する" }] });
+    assert.deepEqual((await board.get()).pendingUserInput.diagrams, [{ id: "S", title: "範囲", ok: false }]);
+
+    // A drawing with only settled things on it, redrawn, has something on it: no note about that.
+    await board.post("/api/assumption", { id: "A1", status: "confirmed" });
+    const settledRedraw = await board.update({ diagrams: [{ id: "U", kind: "U", mermaid: "flowchart TB\n  u2" }] });
+    assert.ok(!settledRedraw.warnings.some((w) => /人が判定できる仮定も質問も付いていません/.test(w)));
+});
+
 test("a verdict the agent sets is marked as the agent's; one it names counts as received", async () => {
     const board = await modelingBoard("agent-verdict");
     // Told in chat: the agent sets it, and the board shows where it came from.
@@ -450,7 +510,7 @@ test("a verdict the agent sets is marked as the agent's; one it names counts as 
     result = await board.update({ questions: [{ id: "Q1", closed: true }] });
     assert.deepEqual(result.warnings, []);
     state = await board.get();
-    assert.deepEqual(state.pendingUserInput, { answers: [], assumptions: [] });
+    assert.deepEqual(state.pendingUserInput, { answers: [], assumptions: [], diagrams: [] });
     const a3 = state.assumptions.find((a) => a.id === "A3");
     assert.deepEqual([a3.status, a3.statusBy, a3.comment], ["rejected", "user", "60 日"]);
 
@@ -482,6 +542,8 @@ test("the panel reports how well a drawing fits, and a too-wide one draws a warn
     const watcher = new AbortController();
     const events = await fetch(`${board.origin}/events?${board.query}`, { signal: watcher.signal });
     assert.equal(events.status, 200);
+    // An assumption on W keeps the "nothing to judge" note out of these warnings.
+    await board.update({ diagrams: [{ id: "W", kind: "S", mermaid: "flowchart TB\n  a" }], assumptions: [{ id: "A1", ref: "W", text: "社員だけが使う" }] });
     const send = async (mermaid, report) => {
         const pending = board.update({ diagrams: [{ id: "W", kind: "S", mermaid }] });
         let rev;
@@ -790,7 +852,8 @@ test("仕様を出す: the board itself answers 生成不可 when the model is p
     await board.update({ diagrams: [{ id: "U", kind: "U", mermaid: "flowchart LR\n  a --> b" }], decisions: [{ id: "K1", text: "画面から申請する", confidence: "confirmed" }] });
     body = await (await board.post("/api/request-spec", { jira: "NO-JIRA" })).json();
     assert.equal(body.result, "unavailable");
-    assert.deepEqual(body.reasons, ["保留が多すぎます。未確認が 5 件あり、確かめたもの（1 件）より多く残っています。"]);
+    // U came with nothing on it, so it is one more thing nobody has checked.
+    assert.deepEqual(body.reasons, ["保留が多すぎます。未確認が 6 件あり、確かめたもの（1 件）より多く残っています。"]);
     assert.equal(session.sent.length, sentBefore);
 
     // An as-is drawing does not stand in for the scope of what is to be built.
@@ -829,7 +892,7 @@ test("仕様を出す: a ready board asks the agent, carrying unsent answers, an
     assert.ok(prompt.includes('specRequest: { result: "unavailable", reasons: [...] }'));
     assert.ok(prompt.includes("「7. 途中で出力を頼まれたとき」"));
     let state = await board.get();
-    assert.deepEqual(state.pendingUserInput, { answers: [], assumptions: [] }, "what went along counts as sent");
+    assert.deepEqual(state.pendingUserInput, { answers: [], assumptions: [], diagrams: [] }, "what went along counts as sent");
     assert.equal(state.specRequest.state, "requested");
 
     // One request at a time.
@@ -856,6 +919,10 @@ test("仕様を出す: the agent can answer 生成不可 with reasons; NO-JIRA n
             { id: "S", kind: "S", mermaid: "flowchart TB\n  a --> b" },
             { id: "U", kind: "U", mermaid: "flowchart LR\n  a --> b" },
         ],
+        assumptions: [
+            { id: "AS", ref: "S", text: "社員が使う", status: "confirmed" },
+            { id: "AU", ref: "U", text: "社員が申請する", status: "confirmed" },
+        ],
         decisions: [{ id: "K1", text: "画面から申請する", confidence: "confirmed" }],
     });
     const body = await (await board.post("/api/request-spec", { jira: "no-jira" })).json();
@@ -878,6 +945,10 @@ test("仕様を出す: a request the agent leaves unanswered is let go when its 
         diagrams: [
             { id: "S", kind: "S", mermaid: "flowchart TB\n  a --> b" },
             { id: "U", kind: "U", mermaid: "flowchart LR\n  a --> b" },
+        ],
+        assumptions: [
+            { id: "AS", ref: "S", text: "社員が使う", status: "confirmed" },
+            { id: "AU", ref: "U", text: "社員が申請する", status: "confirmed" },
         ],
         decisions: [{ id: "K1", text: "画面から申請する", confidence: "confirmed" }],
     });
@@ -904,7 +975,14 @@ test("仕様を出す: a path the board cannot read does not answer the request;
     await board.update({ diagrams: [{ id: "S", kind: "S", mermaid: "flowchart TB\n  a --> b" }] });
     await board.post("/api/request-spec", { jira: "ABC-5" });
     assert.equal((await board.get()).specRequest.by, "board");
-    await board.update({ diagrams: [{ id: "U", kind: "U", mermaid: "flowchart LR\n  a --> b" }], decisions: [{ id: "K1", text: "x", confidence: "confirmed" }] });
+    await board.update({
+        diagrams: [{ id: "U", kind: "U", mermaid: "flowchart LR\n  a --> b" }],
+        assumptions: [
+            { id: "AS", ref: "S", text: "社員が使う", status: "confirmed" },
+            { id: "AU", ref: "U", text: "社員が申請する", status: "confirmed" },
+        ],
+        decisions: [{ id: "K1", text: "x", confidence: "confirmed" }],
+    });
     assert.equal((await board.get()).specRequest, null, "the reasons were about the board as it was");
 
     await board.post("/api/request-spec", { jira: "ABC-5" });

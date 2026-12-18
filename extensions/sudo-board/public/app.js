@@ -153,6 +153,11 @@
     if (result.ok === false) showLocal(result.message, "error");
   }
 
+  async function saveDiagramCheck(id, ok, rev) {
+    const result = await track(post("/api/diagram-check", { id, ok, rev }));
+    if (result.ok === false) showLocal(result.message, "error");
+  }
+
   async function saveAssumption(id, status, comment) {
     const body = { id, status };
     if (comment !== undefined) body.comment = comment;
@@ -174,9 +179,15 @@
     const assumptions = board.assumptions.filter((a) => a.ref === diagram.id);
     const questions = board.questions.filter((q) => q.ref === diagram.id);
     const decisions = board.decisions.filter((d) => d.ref === diagram.id && d.confidence !== "confirmed");
-    const open = assumptions.filter((a) => a.status === "hypothesis").length + questions.filter((q) => !q.closed && !q.answer).length + decisions.length;
+    const bare = assumptions.length + questions.length === 0;
+    const checked = diagram.okRev != null && diagram.okRev === diagram.rev;
+    // As on the server: a draft with nothing on it that nobody has checked is unconfirmed.
+    const draft = bare && !diagram.asIs && !checked ? 1 : 0;
+    const open = assumptions.filter((a) => a.status === "hypothesis").length + questions.filter((q) => !q.closed && !q.answer).length + decisions.length + draft;
     const waiting = assumptions.filter((a) => a.status === "rejected").length + questions.filter((q) => !q.closed && q.answer).length;
-    return { assumptions, questions, decisions, open, waiting, settled: assumptions.length + questions.length > 0 && open === 0 && waiting === 0 };
+    // Nothing on it for the person to judge, so the drawing is checked as a whole ("この図で合っている").
+    const settled = (!bare || checked) && open === 0 && waiting === 0;
+    return { assumptions, questions, decisions, open, waiting, settled, bare, checked };
   }
 
   // The tab on which a question can be read and answered, and whether a tab shows it.
@@ -209,7 +220,7 @@
   }
 
   function unsentCount() {
-    return board.questions.filter((q) => q.unsent).length + board.assumptions.filter((a) => a.unsent).length;
+    return board.questions.filter((q) => q.unsent).length + board.assumptions.filter((a) => a.unsent).length + board.diagrams.filter((d) => d.unsent).length;
   }
 
   // ---------- Mermaid ----------
@@ -522,7 +533,7 @@
   // ---------- Diagram tabs ----------
 
   function diagramBlock(diagram) {
-    const { assumptions, questions, decisions, open, waiting, settled } = diagramState(diagram);
+    const { assumptions, questions, decisions, open, waiting, settled, bare, checked } = diagramState(diagram);
     // A drawing read from the existing code is a reading, not a proposal.
     const lead = diagram.asIs ? "読み取り" : "叩き台";
     // A reading of the code with nothing hung on it is a fact with sources, not a hypothesis:
@@ -560,7 +571,50 @@
       ),
     );
     const items = itemsFor(diagram.id, assumptions, questions, "この図に置いた仮定", "この図への質問", decisions);
-    return h("div", { class: items ? "sb-block sb-with-items" : "sb-block", dataset: { block: diagram.id } }, figure, items);
+    // A reading of the code stays quiet; a check not yet sent stays in sight even once
+    // the agent has hung something on the drawing.
+    const check = (bare && !diagram.asIs) || diagram.unsent ? checkBlock(diagram, title, checked) : null;
+    return h("div", { class: items || check ? "sb-block sb-with-items" : "sb-block", dataset: { block: diagram.id } }, figure, check, items);
+  }
+
+  // A drawing that came with no assumption and no question still asks something of the
+  // person: is it right? Say so, and give them the two ways to answer.
+  function checkBlock(diagram, title, checked) {
+    const lead = diagram.asIs ? "コードから読み取った現状の図です。" : "この図には、確かめてほしい仮定や質問が付いていません。";
+    return h(
+      "div",
+      { class: "sb-items" },
+      h(
+        "div",
+        { class: "sb-group sb-check" },
+        h("h3", { text: "この図の確認" }),
+        h("p", { class: "sb-item-note", text: `${lead}合っていれば「この図で合っている」を、違うところや足りないところがあれば「直したいところを書く」を押して、最後に「回答を送る」で送ってください。` }),
+        h(
+          "div",
+          { class: "sb-item-row" },
+          h("button", {
+            class: "sb-choice",
+            type: "button",
+            text: "この図で合っている",
+            "aria-pressed": String(checked),
+            dataset: { verdict: "confirmed", key: `d:${diagram.id}:ok` },
+            onclick: () => saveDiagramCheck(diagram.id, !checked, diagram.rev),
+          }),
+          h("button", {
+            class: "sb-choice",
+            type: "button",
+            text: "直したいところを書く",
+            dataset: { key: `d:${diagram.id}:fix` },
+            onclick: () => startComment(`${title}（${diagram.id} の図）`),
+          }),
+          diagram.unsent
+            ? h("span", { class: "sb-tag", dataset: { tone: "action" }, text: checked ? "未送信" : "取り消しが未送信" })
+            : checked
+              ? h("span", { class: "sb-tag", text: "送信済み" })
+              : null,
+        ),
+      ),
+    );
   }
 
   function kindView(kind) {
@@ -634,7 +688,9 @@
     // A decision is only decided once a person confirmed it. Until then it belongs up here.
     const undecided = board.decisions.filter((d) => d.confidence !== "confirmed");
     const decided = board.decisions.filter((d) => d.confidence === "confirmed");
+    const bareDrafts = board.diagrams.filter((d) => !d.asIs && diagramState(d).bare && !diagramState(d).checked);
     const openList = [
+      ...bareDrafts.map((d) => summaryRow("図", "pencil", `${d.title || d.id}（${d.id}）が合っているか`, null, d.id)),
       ...hypotheses.map((a) => summaryRow("仮説", "pencil", a.text, null, a.ref)),
       ...unanswered.map((q) => summaryRow("質問", "action", q.text, null, q.ref)),
       ...undecided.map((d) => decisionRow(d)),
