@@ -47,7 +47,7 @@ test("spec.md の箇条書きの文は、すべて HTML に出ている", () => 
 });
 
 test("確度の行を数え、10 章はそこにしかない項目だけを数える", () => {
-  const tally = html.match(/確度の内訳: 確認済み (\d+) 件、仮置き (\d+) 件、未確認 (\d+) 件/);
+  const tally = html.match(/aria-label="確認済み (\d+) 件、仮置き (\d+) 件、未確認 (\d+) 件"/);
   assert.ok(tally);
   const [main, open] = specText.split("## 10.");
   const tagged = (l, lv) =>
@@ -65,7 +65,7 @@ test("確度の行を数え、10 章はそこにしかない項目だけを数�
 
 test("ルールごとに、根拠にした受入基準が出る", () => {
   const ruleRow = (id) => html.split(`id="${id}"`)[1].split("</li>")[0];
-  assert.match(ruleRow("R2"), /受入基準 .*href="#AC1".*href="#AC9"/);
+  assert.match(ruleRow("R2"), /受入基準.*href="#AC1".*href="#AC9"/);
   assert.match(ruleRow("R1"), /受入基準なし/);
   for (const id of ["R1", "R17", "UC1", "UC4", "AC1", "AC10"]) assert.ok(html.includes(`id="${id}"`), id);
 });
