@@ -183,6 +183,22 @@ function markAssumption(assumption) {
     assumption.unsent = verdictKey(assumption) !== (assumption.sentKey || NO_VERDICT);
 }
 
+// A drawing with nothing to judge on it (no assumption, no question) can still be checked
+// as a whole: "この図で合っている". The check is of one drawing; a new drawing has none.
+function checkKey(diagram) {
+    return diagram.okRev != null && diagram.okRev === diagram.rev ? `ok:${diagram.rev}` : "";
+}
+
+// Nothing hangs on the drawing: no assumption and no question points at it. The panel
+// uses the same rule to show the "この図の確認" block.
+function isBare(board, diagram) {
+    return !board.assumptions.some((a) => a.ref === diagram.id) && !board.questions.some((q) => q.ref === diagram.id);
+}
+
+function markDiagram(diagram) {
+    diagram.unsent = checkKey(diagram) !== (diagram.checkSentKey || "");
+}
+
 // ---------- Board store (memory + one JSON file per board) ----------
 
 const boards = new Map();
@@ -252,6 +268,7 @@ async function readBoard(boardId, title) {
         if (typeof assumption.sentKey !== "string") assumption.sentKey = assumption.unsent ? NO_VERDICT : verdictKey(assumption);
         markAssumption(assumption);
     }
+    for (const diagram of board.diagrams) markDiagram(diagram);
     return board;
 }
 
@@ -389,8 +406,11 @@ function counts(board) {
         closed: board.questions.filter((q) => q.closed).length,
     };
     const decisions = { total: board.decisions.length, confirmed: byConfidence("confirmed"), hypothesis: byConfidence("hypothesis"), unverified: byConfidence("unverified") };
+    // A draft with nothing on it that no person has checked as a whole is unconfirmed too.
+    const drafts = board.diagrams.filter((d) => !d.asIs && isBare(board, d) && !checkKey(d)).length;
     return {
         diagrams: board.diagrams.length,
+        drafts,
         assumptions,
         questions,
         decisions,
@@ -398,7 +418,7 @@ function counts(board) {
         spec: board.spec ? board.spec.status : null,
         // Everything no person has confirmed yet. The header, the question before a spec
         // is confirmed, and the note that goes to the agent all use this one number.
-        open: assumptions.hypothesis + questions.open + decisions.hypothesis + decisions.unverified,
+        open: assumptions.hypothesis + questions.open + decisions.hypothesis + decisions.unverified + drafts,
         // The person has spoken; the agent has yet to work it into the model.
         waiting: assumptions.rejected + questions.answered,
     };
@@ -486,7 +506,12 @@ function pendingUserInput(board) {
         assumptions: board.assumptions
             .filter((a) => a.unsent)
             .map((a) => ({ id: a.id, text: a.text, ref: a.ref || null, status: a.status, comment: a.comment || "" })),
+        diagrams: board.diagrams.filter((d) => d.unsent).map((d) => ({ id: d.id, title: d.title || d.id, ok: checkKey(d) !== "" })),
     };
+}
+
+function pendingTotal(pending) {
+    return pending.answers.length + pending.assumptions.length + pending.diagrams.length;
 }
 
 // ---------- Applying agent updates ----------
@@ -560,6 +585,13 @@ function applyUpdate(board, input) {
             board.diagramSeq += 1;
             item.rev = board.diagramSeq;
             item.render = null;
+            // A check was of the drawing the person saw; this one nobody has checked yet.
+            if (String(item.checkSentKey || "").startsWith("ok:")) {
+                warnings.push(`図 "${id}" は、人が「この図で合っている」と確かめていましたが、描き直したので、その確認は外れました。その確認を記録した決定は hypothesis に戻してください。`);
+            }
+            item.okRev = null;
+            item.checkSentKey = "";
+            markDiagram(item);
             changedDiagrams.add(item);
         }
         item.updatedAt = now();
@@ -759,6 +791,14 @@ function applyUpdate(board, input) {
             const before = board[key].length;
             board[key] = board[key].filter((entry) => !ids.includes(entry.id));
             if (board[key].length !== before) changed = true;
+        }
+    }
+
+    // A draft with nothing on it for the person to judge leaves them asking what to do.
+    for (const diagram of changedDiagrams) {
+        if (diagram.asIs || !board.diagrams.includes(diagram)) continue;
+        if (isBare(board, diagram)) {
+            warnings.push(`図 "${diagram.id}" には、人が判定できる仮定も質問も付いていません。描くために置いた仮定（暫定値を含む）を ref: "${diagram.id}" で付けてください。本当に確かめることがないときは、そのままでかまいません。ボードには「この図で合っている」「直したいところを書く」が出ます。`);
         }
     }
 
@@ -1229,6 +1269,19 @@ async function handleRequest(req, res) {
         return sendJson(res, 200, { ok: true });
     }
 
+    if (req.method === "POST" && url.pathname === "/api/diagram-check") {
+        const body = await readBody(req);
+        const diagram = board.diagrams.find((d) => d.id === cleanId(body.id));
+        if (!diagram) return sendJson(res, 404, { ok: false, message: "図が見つかりません。ボードが更新された可能性があります。" });
+        // A check is of the drawing the person looked at. If it has been redrawn since, say so.
+        // Taking a check back needs no rev: a redrawn drawing has none to take back anyway.
+        if (body.ok === true && body.rev !== diagram.rev) return sendJson(res, 409, { ok: false, message: "図が描き直されました。新しい図を見てから、もう一度押してください。" });
+        diagram.okRev = body.ok === true ? diagram.rev : null;
+        markDiagram(diagram);
+        touch(board);
+        return sendJson(res, 200, { ok: true });
+    }
+
     if (req.method === "POST" && url.pathname === "/api/render-result") {
         const body = await readBody(req);
         const diagram = board.diagrams.find((d) => d.id === cleanId(body.id));
@@ -1296,6 +1349,11 @@ function answerLines(pending) {
         for (const a of pending.answers) lines.push(`- [${a.id}] ${a.text}${a.ref ? `（対象の図: ${a.ref}）` : ""} → ${a.answer ? `「${a.answer}」` : "回答を取り消した"}`);
         lines.push("");
     }
+    if (pending.diagrams.length) {
+        lines.push("## 図の確認（仮定も質問も付いていない図）");
+        for (const d of pending.diagrams) lines.push(`- [${d.id}] ${d.title} → ${d.ok ? "この図で合っている" : "「この図で合っている」を取り消した"}`);
+        lines.push("");
+    }
     if (pending.assumptions.length) {
         lines.push("## 仮定への判定");
         for (const a of pending.assumptions) {
@@ -1313,9 +1371,9 @@ function buildPrompt(board, pending, comment, context) {
     }
     lines.push(
         "sudo-modeling スキルの手順で続けてください。",
-        "1. 回答を決定として記録する（update_board の decisions）。確度は答え方で決める。言い切った回答は confirmed、「たぶん」「とりあえず」のような留保つきは hypothesis、「分からない」は unverified。by には、回答した人の名前が分かるときだけ名前を書き、分からなければ「ボードの回答」と書く。",
+        `1. 回答を決定として記録する（update_board の decisions）。確度は答え方で決める。言い切った回答は confirmed、「たぶん」「とりあえず」のような留保つきは hypothesis、「分からない」は unverified。by には、回答した人の名前が分かるときだけ名前を書き、分からなければ「ボードの回答」と書く。${pending.diagrams.length ? "「この図で合っている」とされた図は、「（図のタイトル）の図は、人が見て合っていると確かめた」という confirmed の決定にし、ref にその図の id を付ける。取り消されたときは、その決定を hypothesis に戻す。" : ""}`,
         "2. 影響する図・仮定・用語を更新し、回答済みの質問は closed: true にする。「違う」とされた仮定は、正しい内容が分かれば決定に残して remove する。分からなければ新しい質問にして、仮定は remove する。",
-        "3. 次の分かれ目（違っていたら作る範囲・データの形・業務のルールが変わるもの）だけを、図を指す選択式の質問にして、update_board の questions でボードに出す（0〜3 問。なければ出さない）。チャットにだけ書かない。新しい質問には、まだ使っていない id を付ける。選択肢に「その他」「どれでもない」は入れない（ボードに自由記述欄がある）。質問がないときは、stage.note に次に何をするかを書く。細部は質問にせず、暫定値の一覧にする。前の暫定値の一覧で直されなかったものは、canvas.md の「ボードから回答が届いたとき」の 5 のとおり、その仮定に status: \"confirmed\" を送る。",
+        "3. 次の分かれ目（違っていたら作る範囲・データの形・業務のルールが変わるもの）だけを、図を指す選択式の質問にして、update_board の questions でボードに出す（0〜3 問。なければ出さない）。チャットにだけ書かない。新しい質問には、まだ使っていない id を付ける。選択肢に「その他」「どれでもない」は入れない（ボードに自由記述欄がある）。質問がないときは、stage.note に次に何をするかを書く。新しく描いた図には、描くために置いた仮定（暫定値を含む）を必ず ref で付ける。細部は質問にせず、暫定値の一覧にする。前の暫定値の一覧で直されなかったものは、canvas.md の「ボードから回答が届いたとき」の 5 のとおり、その仮定に status: \"confirmed\" を送る。",
         "1〜3 は 1 回の update_board でまとめて送る。",
         "4. docs/model 配下のファイルも同じ内容に更新する。",
         "チャットには、変わった点と次に見てほしい箇所だけを短く書いてください。質問の全文はチャットに繰り返さないでください。",
@@ -1324,7 +1382,7 @@ function buildPrompt(board, pending, comment, context) {
 }
 
 function buildSpecRequestPrompt(board, pending, { jira, path, readiness }) {
-    const carried = pending.answers.length + pending.assumptions.length;
+    const carried = pendingTotal(pending);
     const steps = [];
     if (carried || readiness.waiting) {
         steps.push("上の回答と、ボードで反映待ちになっているもの（「違う」とされた仮定、閉じていない回答済みの質問）を、先にいつもの手順でモデルに反映する（決定に記録し、図を直し、質問を閉じる）。新しい質問は出さない。");
@@ -1385,6 +1443,7 @@ async function sendWithAnswers(board, makePrompt, displayPrompt) {
     const pending = pendingUserInput(board);
     const sentAnswers = new Map(board.questions.filter((q) => q.unsent).map((q) => [q.id, answerKey(q.answer)]));
     const sentVerdicts = new Map(board.assumptions.filter((a) => a.unsent).map((a) => [a.id, verdictKey(a)]));
+    const sentChecks = new Map(board.diagrams.filter((d) => d.unsent).map((d) => [d.id, { rev: d.rev, key: checkKey(d) }]));
 
     sendingBoards.add(board.boardId);
     let sent;
@@ -1405,14 +1464,21 @@ async function sendWithAnswers(board, makePrompt, displayPrompt) {
         assumption.sentKey = sentVerdicts.get(assumption.id);
         markAssumption(assumption);
     }
-    return { ok: true, carried: sentAnswers.size + sentVerdicts.size };
+    for (const diagram of board.diagrams) {
+        const sentCheck = sentChecks.get(diagram.id);
+        // Redrawn while the send was under way: the new drawing has a check state of its own.
+        if (!sentCheck || sentCheck.rev !== diagram.rev) continue;
+        diagram.checkSentKey = sentCheck.key;
+        markDiagram(diagram);
+    }
+    return { ok: true, carried: sentAnswers.size + sentVerdicts.size + sentChecks.size };
 }
 
 async function submitToAgent(board, { comment, context }) {
     if (!session) return { ok: false, message: "Copilot セッションの準備ができていません。少し待ってからもう一度送ってください。" };
     if (sendingBoards.has(board.boardId)) return { ok: false, message: "送信中です。終わってから、もう一度送ってください。" };
     const pending = pendingUserInput(board);
-    const total = pending.answers.length + pending.assumptions.length + (comment ? 1 : 0);
+    const total = pendingTotal(pending) + (comment ? 1 : 0);
     if (!total) return { ok: false, message: "送る内容がありません。質問に答えるか、補足を書いてください。" };
 
     const sent = await sendWithAnswers(board, (now) => buildPrompt(board, now, comment, context), `sudoボードから回答を送信（${total} 件）`);
@@ -1502,7 +1568,7 @@ async function approveSpec(board, rev) {
     if (board.spec.rev !== rev) return { ok: false, message: "仕様が更新されています。読み直してから確定してください。" };
     if (sendingBoards.has(board.boardId)) return { ok: false, message: "送信中です。終わってから、もう一度押してください。" };
     const pending = pendingUserInput(board);
-    if (pending.answers.length + pending.assumptions.length > 0) {
+    if (pendingTotal(pending) > 0) {
         return { ok: false, message: "未送信の回答があります。先に「回答を送る」を押してください。" };
     }
 
@@ -1591,7 +1657,7 @@ const sudoBoard = createCanvas({
                     },
                     diagrams: {
                         type: "array",
-                        description: "追加・更新する図。S/U/D は通常 1 枚ずつ、O はシナリオごとに 1 枚。案を比べたいときは同じ kind で 2 枚出す。",
+                        description: "追加・更新する図。S/U/D は通常 1 枚ずつ、O はシナリオごとに 1 枚。案を比べたいときは同じ kind で 2 枚出す。新しく描いた図には、描くために置いた仮定を assumptions で ref を付けて一緒に送る（図だけを出さない）。",
                         items: {
                             type: "object",
                             properties: {
