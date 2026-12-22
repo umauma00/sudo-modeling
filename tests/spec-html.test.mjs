@@ -2,7 +2,7 @@
 // リポジトリのルートで `node --test tests/spec-html.test.mjs` で動かす。
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync, cpSync, mkdtempSync, appendFileSync, existsSync, mkdirSync, symlinkSync, linkSync, rmSync, openSync, closeSync } from "node:fs";
+import { readFileSync, writeFileSync, cpSync, mkdtempSync, appendFileSync, existsSync, mkdirSync, symlinkSync, linkSync, renameSync, rmSync, openSync, closeSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { runInNewContext } from "node:vm";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -202,6 +202,9 @@ test("条件節の直後のシステムは右、表示を確認する人の手�
     "その予約に続けて同じ予約者が同じ会議室を予約していれば、システムは続く予約にもチェックインを記録する。",
     "対象の備品の購入金額が20万円以上のとき、システムは、上長の承認を確かめたかを尋ねる。",
     "このシステムが記録する。",
+    "たとえば、システムがメールを送る。",
+    "例えば、システムがメールを送る。",
+    "システムが予約のあることを確認する。",
     "状態が「有効」の予約に、開始 15 分後までにチェックインが記録されなかったとき、システムはその予約の状態を「自動解放」にする。",
     "対象の備品の購入金額が20万円以上のときに、システムは上長の承認を確かめたかを尋ねる。",
     "予約がない場合には、システムは理由を表示する。",
@@ -222,6 +225,10 @@ test("条件節の直後のシステムは右、表示を確認する人の手�
     "システムは停止中と表示されることを確認する。",
     "社員はシステムが表示した予約を選ぶ。",
     "社員が、画面を開いたあと、システムが出した予約を選ぶ。",
+    "社員が、画面を開いたあと、システムが提示した申請を承認する。",
+    "システムが停止中であることを社員が確認する。",
+    "例えば、システムが停止中であることを社員が確認する。",
+    "システムが停止しているのを社員が確かめる。",
     "たとえば、システムが停止中であることを社員が確認する。",
     "システムが画面に出した予約から社員が選ぶ。",
     "システムが提示した申請を社員が承認する。",
@@ -231,6 +238,17 @@ test("条件節の直後のシステムは右、表示を確認する人の手�
   const h = build(["## 7. ユースケース", "- UC1 予約（社員）", "  - 基本の流れ:",
     ...[...system, ...actor].map((s, i) => `    ${i + 1}. ${s}`)].join("\n"));
   assert.deepEqual([...h.matchAll(/class="step step-(\w+)/g)].map((m) => m[1]), [...system.map(() => "sys"), ...actor.map(() => "actor")]);
+});
+
+test("複数アクターの誰が主語でもシステムの手順と区別する", () => {
+  for (const actors of ["社員、総務担当者", "社員, 総務担当者", "社員・総務担当者", "社員/総務担当者", "社員／総務担当者／"]) {
+    const h = build(["## 7. ユースケース", `- UC4 予約を取り消す（${actors}）`, "  - 基本の流れ:",
+      "    1. システムが提示した申請を社員が承認する。",
+      "    2. システムが提示した予約を総務担当者が取り消す。",
+      "    3. システムが送った通知に未読フラグが付く。",
+    ].join("\n"));
+    assert.deepEqual([...h.matchAll(/class="step step-(\w+)/g)].map((m) => m[1]), ["actor", "actor", "sys"], actors);
+  }
 });
 
 test("括弧内のコロンはラベルにしない", () => {
@@ -440,6 +458,21 @@ test("スキル単体での埋め込み検証と外部 Mermaid の SHA-384 照�
   assert.ok(readFileSync(out, "utf8") === original);
 });
 
+test("リポジトリへのリンク経由でも改変された同梱版を拒否する", (t) => {
+  const script = "skills/sudo-modeling/scripts/spec-html.mjs";
+  const { tmp, root, run } = fixture(t, script);
+  const vendor = "extensions/sudo-board/public/vendor/mermaid.tiny.js";
+  cpSync(SCRIPT, path.join(root, script));
+  mkdirSync(path.dirname(path.join(root, vendor)), { recursive: true });
+  writeFileSync(path.join(root, vendor), "// 変更");
+  const real = path.join(tmp, "real-repo");
+  renameSync(root, real);
+  symlinkSync(real, root, dirLink);
+  const result = run("--inline-mermaid=" + path.join(root, vendor));
+  assert.equal(result.status, 2, result.stderr);
+  assert.match(result.stderr, /同梱.*SHA-384/);
+});
+
 test("同梱版は同じリポジトリ内でパスの大小文字が違っても照合する", (t) => {
   const script = "skills/sudo-modeling/scripts/spec-html.mjs";
   const { root, run } = fixture(t, script);
@@ -450,7 +483,16 @@ test("同梱版は同じリポジトリ内でパスの大小文字が違って�
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, readFileSync(path.join(ROOT, vendor), "utf8").replace(/\r?\n/g, "\r\n"));
   // 大小文字を区別する環境でも同じファイルを指す別名で試す。
-  if (!existsSync(alias)) linkSync(file, alias);
+  if (!existsSync(alias)) {
+    // 別ファイルならリポジトリ内の指定版として使える。
+    writeFileSync(alias, "// 指定版");
+    assert.equal(run("--inline-mermaid=" + alias).status, 0);
+    rmSync(alias);
+    linkSync(file, alias);
+  }
+  const parent = path.join(path.dirname(root), "REPO");
+  if (!existsSync(parent)) symlinkSync(root, parent, dirLink);
+  assert.equal(run("--inline-mermaid=" + path.join(parent, vendor)).status, 0);
   const opt = "--inline-mermaid=" + alias;
   assert.equal(run(opt).status, 0);
   assert.equal(run("--check").status, 0);
