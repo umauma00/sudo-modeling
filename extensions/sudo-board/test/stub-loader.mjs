@@ -12,7 +12,8 @@ export async function resolve(specifier, context, nextResolve) {
 export async function load(url, context, nextLoad) {
     const result = await nextLoad(url, context);
     if (url === new URL("../extension.mjs", import.meta.url).href) {
-        result.source += "\nexport { writeJsonAtomically, saveNow, emptyBoard, serveBoard, broadcast, keepAlive, clients };";
+        const source = typeof result.source === "string" ? result.source : new TextDecoder().decode(result.source);
+        return { ...result, source: source + "\nexport { writeJsonAtomically, saveNow, emptyBoard, serveBoard, broadcast, keepAlive, disconnectAllClients, clients };" };
     }
     return result;
 }

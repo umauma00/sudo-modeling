@@ -141,9 +141,9 @@ function localDate() {
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-// Allow short-lived Windows sharing conflicts without holding the file queue
-// for more than 70 ms of backoff (less than the 150 ms save debounce).
-const RENAME_DELAYS = [10, 20, 40];
+// Allow several hundred ms for Windows sharing conflicts to clear, while
+// bounding the delay for queued saves to 620 ms of backoff (six attempts).
+const RENAME_DELAYS = [20, 40, 80, 160, 320];
 const RETRYABLE_RENAME_ERRORS = new Set(["EPERM", "EACCES", "EBUSY"]);
 
 async function writeJsonAtomically(file, value) {
@@ -156,13 +156,13 @@ async function writeJsonAtomically(file, value) {
                 await rename(tmp, file);
                 return; // The rename consumed the temporary file.
             } catch (error) {
-                if (!RETRYABLE_RENAME_ERRORS.has(error.code) || attempt >= RENAME_DELAYS.length) throw error;
+                if (!RETRYABLE_RENAME_ERRORS.has(error?.code) || attempt >= RENAME_DELAYS.length) throw error;
                 await new Promise((resolve) => setTimeout(resolve, RENAME_DELAYS[attempt]));
             }
         }
     } catch (error) {
         await unlink(tmp).catch((cleanup) => {
-            if (cleanup.code !== "ENOENT") log(`Could not remove "${tmp}": ${cleanup.message}`, "warning");
+            if (cleanup?.code !== "ENOENT") log(`Could not remove "${tmp}": ${cleanup?.message ?? cleanup}`, "warning");
         });
         throw error;
     }
@@ -402,16 +402,20 @@ function loadBoard(boardId, title) {
 async function saveSnapshot(target, file, board) {
     try {
         await writeJsonAtomically(file, board);
-        if (!target.noted) {
-            const project = join(target.dir, "project.json");
-            await queueFileOp(project, async () => {
-                if (target.noted) return;
-                await writeJsonAtomically(project, { root: target.root });
-                target.noted = true;
-            });
-        }
     } catch (error) {
-        log(`Could not save board "${board.boardId}": ${error.message}`, "warning");
+        log(`Could not save board "${board.boardId}": ${error?.message ?? error}`, "warning");
+        return;
+    }
+    if (target.noted) return;
+    const project = join(target.dir, "project.json");
+    try {
+        await queueFileOp(project, async () => {
+            if (target.noted) return;
+            await writeJsonAtomically(project, { root: target.root });
+            target.noted = true;
+        });
+    } catch (error) {
+        log(`Could not save "${project}": ${error?.message ?? error}`, "warning");
     }
 }
 
@@ -1402,17 +1406,30 @@ function removeClient(boardId, res) {
     if (set?.delete(res) && !set.size) clients.delete(boardId);
 }
 
+// Allow bursts of full board snapshots, but cap the backlog per panel.
+// EventSource gets the latest snapshot on reconnect.
+const MAX_SSE_BACKLOG = 4 * 1024 * 1024;
+
+function streamClosed(res) {
+    return res.destroyed || res.writableEnded || res.closed || res.socket?.destroyed;
+}
+
 function writeEventStream(boardId, res, payload, headers) {
     try {
-        if (!res.destroyed && !res.writableEnded) {
+        if (!streamClosed(res) && (res.writableLength ?? 0) <= MAX_SSE_BACKLOG) {
             if (headers) res.writeHead(200, headers);
             res.write(payload);
-            return;
+            if ((res.writableLength ?? 0) <= MAX_SSE_BACKLOG) return;
         }
     } catch {
         // One dropped connection must not interrupt delivery to the others.
     }
     removeClient(boardId, res);
+    try {
+        if (!res.destroyed && !res.writableEnded) res.destroy();
+    } catch {
+        // The transport may already be gone.
+    }
 }
 
 function broadcast(boardId, event, data) {
@@ -1596,6 +1613,11 @@ async function serveBoard(req, res, url, board, body) {
     }
 
     if (req.method === "GET" && url.pathname === "/events") {
+        if (streamClosed(res)) return;
+        const initial = "retry: 1500\n\n" +
+            `event: board\ndata: ${JSON.stringify(publicBoard(board))}\n\n` +
+            `event: status\ndata: ${JSON.stringify(statuses.get(boardId) || { state: "idle", message: "" })}\n\n` +
+            `event: agent\ndata: ${JSON.stringify(agentActivity)}\n\n`;
         let set = clients.get(boardId);
         if (!set) {
             set = new Set();
@@ -1603,13 +1625,9 @@ async function serveBoard(req, res, url, board, body) {
         }
         set.add(res);
         const remove = () => removeClient(boardId, res);
-        req.on("close", remove);
+        req.on("error", remove);
         res.on("close", remove);
         res.on("error", remove);
-        const initial = "retry: 1500\n\n" +
-            `event: board\ndata: ${JSON.stringify(publicBoard(board))}\n\n` +
-            `event: status\ndata: ${JSON.stringify(statuses.get(boardId) || { state: "idle", message: "" })}\n\n` +
-            `event: agent\ndata: ${JSON.stringify(agentActivity)}\n\n`;
         writeEventStream(boardId, res, initial, {
             "content-type": "text/event-stream; charset=utf-8",
             "cache-control": "no-store",

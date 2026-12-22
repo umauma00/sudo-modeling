@@ -655,8 +655,9 @@ test("overlapping atomic writes use separate temporary files and publish complet
     } finally {
         release.resolve();
         delete globalThis.__sudoBoardTestFs;
-        await first;
+        await Promise.allSettled([first]);
     }
+    await first;
     assert.deepEqual(JSON.parse(await readFile(file, "utf8")), { title: "first" });
     assert.deepEqual(await readdir(dir), ["board.json"]);
 });
@@ -679,7 +680,7 @@ test("rename retries sharing conflicts only, bounds attempts and preserves the p
     try {
         await writeJsonAtomically(file, { saved: true });
         assert.equal(attempts, 4);
-        for (const [code, limit] of [["EPERM", 4], ["EIO", 1]]) {
+        for (const [code, limit] of [["EPERM", 6], ["EIO", 1]]) {
             attempts = 0;
             errors = Array(6).fill(code);
             await assert.rejects(writeJsonAtomically(file, { saved: false }), { code });
@@ -695,14 +696,30 @@ test("rename retries sharing conflicts only, bounds attempts and preserves the p
 test("a partial first project write is cleaned up and retried on the next save", async () => {
     const { saveNow, emptyBoard } = await import("../extension.mjs");
     const dir = await mkdtemp(join(dataDir, "project-"));
-    const target = { dir, root: projectDir, noted: false };
+    const started = defer();
+    const queued = defer();
+    const release = defer();
+    let noted = false;
+    const target = {
+        dir, root: projectDir,
+        get noted() {
+            // While the retry is paused, the other board must also enter the project queue.
+            if (writes === 2 && !noted) queued.resolve();
+            return noted;
+        },
+        set noted(value) { noted = value; },
+    };
     const project = join(dir, "project.json");
     let writes = 0;
     globalThis.__sudoBoardTestFs = {
         async writeFile(real, file, ...args) {
-            if (file.startsWith(project + ".") && ++writes === 1) {
-                await real(file, "{");
-                throw new Error("partial write");
+            if (file.startsWith(project + ".")) {
+                if (++writes === 1) {
+                    await real(file, "{");
+                    throw new Error("partial write");
+                }
+                started.resolve();
+                await release.promise;
             }
             return real(file, ...args);
         },
@@ -710,7 +727,16 @@ test("a partial first project write is cleaned up and retried on the next save",
     try {
         await saveNow(target, emptyBoard("one"));
         assert.deepEqual(await readdir(dir), ["boards"]);
-        await Promise.all(["one", "two"].map((id) => saveNow(target, emptyBoard(id))));
+        const saves = [saveNow(target, emptyBoard("one"))];
+        try {
+            await waitFor(started.promise, "project retry");
+            saves.push(saveNow(target, emptyBoard("two")));
+            await waitFor(queued.promise, "second board entering project queue");
+        } finally {
+            release.resolve();
+            await Promise.allSettled(saves);
+        }
+        await Promise.all(saves);
         assert.equal(writes, 2);
         assert.deepEqual(JSON.parse(await readFile(project, "utf8")), { root: projectDir });
     } finally {
@@ -725,7 +751,8 @@ test("SSE drops failed streams on initial writes, broadcasts, heartbeats and res
     const connect = async (overrides = {}) => {
         const req = Object.assign(new EventEmitter(), { method: "GET" });
         const res = Object.assign(new EventEmitter(), {
-            writes: [],
+            req, writes: [], destroyed: false,
+            destroy() { this.destroyed = true; },
             writeHead() {},
             write(payload) { this.writes.push(payload); },
         }, overrides);
@@ -733,31 +760,96 @@ test("SSE drops failed streams on initial writes, broadcasts, heartbeats and res
         return res;
     };
     const fail = () => { throw new Error("disconnected"); };
-    for (const options of [{ destroyed: true }, { writableEnded: true }, { writeHead: fail }, { write: fail }]) {
-        const res = await connect(options);
-        assert.equal(res.writes.length, 0);
-        assert.equal(clients.has(id), false);
+    try {
+        for (const options of [{ destroyed: true }, { writableEnded: true }, { closed: true }, { socket: { destroyed: true } }]) {
+            const res = await connect(options);
+            assert.equal(res.writes.length, 0);
+            assert.equal(res.listenerCount("close"), 0);
+            assert.equal(res.destroyed, !!options.destroyed);
+            assert.equal(clients.has(id), false);
+        }
+        for (const options of [{ writeHead: fail }, { write: fail }, { write() { this.writableLength = 5 * 1024 * 1024; } }]) {
+            const res = await connect(options);
+            assert.ok(res.destroyed);
+            assert.equal(clients.has(id), false);
+        }
+        for (const send of [() => broadcast(id, "test", {}), keepAlive]) {
+            const destroyed = await connect();
+            const ended = await connect();
+            const broken = await connect();
+            const stalled = await connect();
+            const healthy = await connect();
+            destroyed.destroyed = true;
+            ended.writableEnded = true;
+            broken.write = fail;
+            stalled.writableLength = 4 * 1024 * 1024 + 1;
+            healthy.req.emit("close");
+            send();
+            assert.deepEqual([...clients.get(id)], [healthy]);
+            assert.equal(destroyed.writes.length, 1);
+            assert.equal(ended.writes.length, 1);
+            assert.equal(ended.destroyed, false);
+            assert.ok(broken.destroyed);
+            assert.ok(stalled.destroyed);
+            assert.equal(stalled.writes.length, 1);
+            assert.equal(healthy.writes.length, 2);
+            healthy.emit("error", new Error("late error"));
+            assert.equal(clients.has(id), false);
+            const next = await connect();
+            healthy.emit("close");
+            assert.ok(clients.get(id).has(next));
+            next.req.emit("error", new Error("aborted"));
+            assert.equal(clients.has(id), false);
+            (await connect()).emit("close");
+            assert.equal(clients.has(id), false);
+        }
+    } finally {
+        clients.delete(id);
     }
-    for (const send of [() => broadcast(id, "test", {}), keepAlive]) {
-        const destroyed = await connect();
-        const ended = await connect();
-        const broken = await connect();
-        const healthy = await connect();
-        destroyed.destroyed = true;
-        ended.writableEnded = true;
-        broken.write = fail;
-        send();
-        assert.deepEqual([...clients.get(id)], [healthy]);
-        assert.equal(destroyed.writes.length, 1);
-        assert.equal(ended.writes.length, 1);
-        assert.equal(healthy.writes.length, 2);
-        healthy.emit("error", new Error("late error"));
+});
+
+test("disconnectAllClients skips finished streams and continues after a failed end", async () => {
+    const { clients, disconnectAllClients } = await import("../extension.mjs");
+    const id = "stream-disconnect";
+    const ended = [];
+    try {
+        clients.set(id, new Set([
+            { destroyed: true, end() { ended.push("destroyed"); } },
+            { writableEnded: true, end() { ended.push("ended"); } },
+            { end() { ended.push("broken"); throw new Error("disconnected"); } },
+            { end() { ended.push("healthy"); } },
+        ]));
+        disconnectAllClients();
+        assert.deepEqual(ended, ["broken", "healthy"]);
+        assert.equal(clients.size, 0);
+    } finally {
+        clients.delete(id);
+    }
+});
+
+test("destroying an HTTP event stream removes it before further board updates", async () => {
+    const { clients, keepAlive } = await import("../extension.mjs");
+    const id = "stream-socket";
+    const board = await openBoard(id);
+    const connected = defer();
+    const req = request(board.origin + "/events?" + board.query, connected.resolve);
+    req.on("error", connected.reject);
+    try {
+        req.end();
+        const response = await waitFor(connected.promise, "SSE response");
+        assert.equal(response.statusCode, 200);
+        const [stream] = clients.get(id);
+        const closed = defer();
+        stream.once("close", closed.resolve);
+        response.destroy();
+        await waitFor(closed.promise, "server response close");
         assert.equal(clients.has(id), false);
-        const next = await connect();
-        healthy.emit("close");
-        assert.ok(clients.get(id).has(next));
-        next.emit("close");
+        await board.update({ title: "after disconnect" });
+        keepAlive();
         assert.equal(clients.has(id), false);
+    } finally {
+        req.destroy();
+        clients.delete(id);
     }
 });
 
