@@ -72,6 +72,20 @@ async function openSse(url) {
     };
 }
 
+// 既存の操作テストは最新画面から入力する。旧版・版なしのテストは rev を明示する。
+async function postInput(url, path, body, headers = {}) {
+    const endpoint = url.origin + path + "?" + url.searchParams;
+    if ((path === "/api/answer" || path === "/api/assumption") && typeof body === "object" && body && !("rev" in body)) {
+        const response = await fetch(url.origin + "/api/board?" + url.searchParams);
+        if (response.ok) {
+            const { board } = await response.json();
+            const item = path === "/api/answer" ? board.questions.find(q => q.id === body.questionId) : board.assumptions.find(a => a.id === body.id);
+            body = { ...body, rev: item?.rev };
+        }
+    }
+    return fetch(endpoint, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: typeof body === "string" ? body : JSON.stringify(body) });
+}
+
 // One board per test, so that no test depends on what another left behind.
 async function openBoard(boardId, title = boardId) {
     const instanceId = `inst-${boardId}`;
@@ -85,8 +99,7 @@ async function openBoard(boardId, title = boardId) {
         update: (input) => action("update_board")({ instanceId, input }),
         get: () => action("get_board")({ instanceId, input: {} }),
         clear: () => action("clear_board")({ instanceId, input: {} }),
-        post: (path, body, headers = {}) =>
-            fetch(`${url.origin}${path}?${query}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: typeof body === "string" ? body : JSON.stringify(body) }),
+        post: (path, body, headers) => postInput(url, path, body, headers),
     };
 }
 
@@ -281,6 +294,104 @@ async function modelingBoard(name) {
     });
     return board;
 }
+
+test("版のない保存データは回答を保ったまま移行し、削除後も同じ版に戻らない", async () => {
+    const dir = await prepareBoardsDir();
+    const question = { id: "Q", text: "質問", options: ["A"], answer: { choice: 0, other: "" }, unsent: true };
+    await writeFile(join(dir, "legacy-items.json"), JSON.stringify({
+        questions: [question],
+        assumptions: [{ id: "A", text: "仮定", status: "confirmed" }],
+        decisions: [{ id: "D", text: "決定", confidence: "confirmed" }],
+    }));
+    const board = await openBoard("legacy-items");
+    const { questions, assumptions, decisions } = await board.get();
+    for (const item of [questions[0], assumptions[0], decisions[0]]) assert.ok(Number.isInteger(item.rev));
+    assert.equal(questions[0].unsent, true);
+    assert.equal(questions[0].answer.choice, 0);
+    await board.update({ remove: { questions: ["Q"] } });
+    await board.update({ questions: [question] });
+    assert.equal((await board.post("/api/answer", { questionId: "Q", rev: questions[0].rev, choice: 0 })).status, 409);
+});
+
+test("質問の旧版・版なし・閉じた質問には回答できず、再開やクリアでも版を再利用しない", async () => {
+    const board = await modelingBoard("answer-rev");
+    const question = async () => structuredClone((await board.get()).questions[0]);
+    const answer = (rev) => board.post("/api/answer", { questionId: "Q1", choice: 0, rev });
+    const old = await question();
+    await board.update({ questions: [{ id: "Q1", options: ["別の回答"] }] });
+    assert.equal((await answer(old.rev)).status, 409);
+    assert.equal((await answer(undefined)).status, 409);
+    assert.equal((await question()).answer, null);
+    const current = await question();
+    await board.update({ questions: [{ id: "Q1", closed: true }] });
+    assert.equal((await answer((await question()).rev)).status, 409);
+    await board.update({ questions: [{ id: "Q1", closed: false }] });
+    assert.equal((await answer(current.rev)).status, 409);
+    const reopened = await question();
+    assert.equal((await answer(reopened.rev)).status, 200);
+    await board.clear();
+    await board.update({ questions: [reopened] });
+    assert.equal((await answer(reopened.rev)).status, 409);
+});
+
+test("送信中に同じ選択肢へ戻しても新しい版の回答は未送信", async () => {
+    const board = await modelingBoard("answer-during-edit");
+    const old = structuredClone((await board.get()).questions[0]);
+    await board.post("/api/answer", { questionId: "Q1", choice: 0, rev: old.rev });
+    const held = holdSend(session);
+    const sending = board.post("/api/submit", {});
+    await held.started;
+    try {
+        await board.update({ questions: [{ id: "Q1", options: ["別"] }, old] });
+        const current = (await board.get()).questions[0];
+        assert.notEqual(current.rev, old.rev);
+        assert.equal((await board.post("/api/answer", { questionId: "Q1", choice: 0, rev: current.rev })).status, 200);
+    } finally {
+        held.release();
+        await sending;
+    }
+    assert.equal((await board.get()).questions[0].unsent, true);
+});
+
+test("決定と仮定の変更で確認を外し、別操作で現行版だけ確認できる", async () => {
+    const board = await modelingBoard("verdict-rev");
+    await board.update({ decisions: [{ id: "D", text: "旧", confidence: "confirmed", by: "担当者" }] });
+    const old = structuredClone(await board.get());
+    const verdict = (rev) => board.post("/api/assumption", { id: "A1", status: "confirmed", rev });
+    assert.equal((await verdict(old.assumptions[0].rev)).status, 200);
+    await board.update({
+        decisions: [{ id: "D", text: "新" }],
+        assumptions: [{ id: "A1", text: "新", status: "confirmed" }],
+    });
+    const current = await board.get();
+    assert.equal(current.decisions[0].confidence, "hypothesis");
+    assert.ok(!current.decisions[0].by);
+    assert.equal(current.assumptions[0].status, "hypothesis");
+    assert.equal(current.assumptions[0].statusBy, "agent");
+    assert.equal((await verdict(old.assumptions[0].rev)).status, 409);
+    const confirm = (state) => board.update({
+        decisions: [{ id: "D", confidence: "confirmed", rev: state.decisions[0].rev }],
+        assumptions: [{ id: "A1", status: "confirmed", rev: state.assumptions[0].rev }],
+    });
+    await confirm({ decisions: [{}], assumptions: [{}] });
+    assert.equal((await board.get()).counts.open, current.counts.open);
+    await confirm(old);
+    assert.equal((await board.get()).counts.open, current.counts.open);
+    await confirm(current);
+    assert.equal((await board.get()).counts.open, current.counts.open - 2);
+    await board.update({ decisions: [{ id: "D", ref: "S", confidence: "confirmed", by: "担当者" }] });
+    const [decision] = (await board.get()).decisions;
+    assert.equal(decision.confidence, "hypothesis");
+    assert.ok(!decision.by);
+});
+
+test("allowOther を有効にしても推奨先は同じ選択肢", async () => {
+    const board = await openBoard("recommended");
+    await board.update({ questions: [{ id: "Q", text: "質問", allowOther: false, options: ["その他", "A", "B"], recommended: 1 }] });
+    await board.update({ questions: [{ id: "Q", allowOther: true }] });
+    const [q] = (await board.get()).questions;
+    assert.equal(q.options[q.recommended], "A");
+});
 
 test("a person's answers are saved at once but stay unsent until submitted", async () => {
     const board = await modelingBoard("answers");
@@ -656,7 +767,7 @@ test("a draft with nothing to judge on it: the agent is told, and the person can
 test("a verdict the agent sets is marked as the agent's; one it names counts as received", async () => {
     const board = await modelingBoard("agent-verdict");
     // Told in chat: the agent sets it, and the board shows where it came from.
-    await board.update({ assumptions: [{ id: "A2", status: "confirmed" }] });
+    await board.update({ assumptions: [{ id: "A2", status: "confirmed", rev: (await board.get()).assumptions[1].rev }] });
     let state = await board.get();
     assert.equal(state.assumptions.find((a) => a.id === "A2").statusBy, "agent");
     assert.deepEqual(state.pendingUserInput.assumptions, []);
@@ -1553,9 +1664,8 @@ const childSetup = `
     const getBoard = (instanceId) => action("get_board")({ instanceId, input: {} });
     const updateBoard = (instanceId, input) => action("update_board")({ instanceId, input });
     const clearBoard = (instanceId) => action("clear_board")({ instanceId, input: {} });
-    const post = (url, path, body) => fetch(url.origin + path + "?" + url.searchParams, {
-        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
-    });
+    ${postInput}
+    const post = postInput;
     ${defer}
     ${waitFor}
     ${holdSend}
@@ -3002,6 +3112,10 @@ test("delayed sent keys do not match cleared or reworded items and in-flight sen
                 assumptions: [{ id: "restored", text: "changed" }],
             });
             await updateBoard("rw-a3", { questions: [items.questions[2]], assumptions: [items.assumptions[2]] });
+            const moved = await getBoard("rw-a3");
+            assert.equal(moved.assumptions.find(a => a.id === "moved").status, "hypothesis");
+            assert.equal(moved.questions.find(q => q.id === "moved").answer, null);
+            await answer(back, "moved");
             await answer(back, "restored");
             await answer(back, "removed");
             await canvas.open({ instanceId: "rw-b2", input: { root: repoB } });

@@ -2,6 +2,8 @@
 //
 // The server owns the board. This file renders it, keeps what the person is
 // typing safe across live updates, and posts answers back as they are made.
+import { pendingInputs } from "./inputs.js";
+
 (() => {
   "use strict";
 
@@ -62,13 +64,12 @@
   let mermaidSeq = 0;
 
   const drafts = new Map(); // input key -> text typed but not yet echoed back by the server
-  const timers = new Map();
+  const inputs = pendingInputs(post, renderSend);
   const openDetails = new Set();
   const svgCache = new Map(); // diagram id -> { rev, source, theme, svg, error }
   const rendering = new Set();
   const reported = new Set(); // "id\nrev" of drawings whose result the server has been told
   const fitReported = new Set();
-  const saves = new Set(); // answers and verdicts on their way to the server
   const fresh = new Set();
   const seenRevs = new Map();
   const seenQuestions = new Map(); // question id -> its wording, as last shown
@@ -131,38 +132,8 @@
     }
   }
 
-  function track(promise) {
-    saves.add(promise);
-    promise.finally(() => saves.delete(promise));
-    return promise;
-  }
-
-  function debounce(key, fn, ms) {
-    clearTimeout(timers.get(key));
-    timers.set(
-      key,
-      setTimeout(() => {
-        timers.delete(key);
-        fn();
-      }, ms),
-    );
-  }
-
-  async function saveAnswer(questionId, choice, other) {
-    const result = await track(post("/api/answer", { questionId, choice, other }));
-    if (result.ok === false) showLocal(result.message, "error");
-  }
-
-  async function saveDiagramCheck(id, ok, rev) {
-    const result = await track(post("/api/diagram-check", { id, ok, rev }));
-    if (result.ok === false) showLocal(result.message, "error");
-  }
-
-  async function saveAssumption(id, status, comment) {
-    const body = { id, status };
-    if (comment !== undefined) body.comment = comment;
-    const result = await track(post("/api/assumption", body));
-    if (result.ok === false) showLocal(result.message, "error");
+  function saveDiagramCheck(id, ok, rev) {
+    inputs.save(`d:${id}:${rev}`, "/api/diagram-check", { id, ok, rev }, `${id} を${ok ? "確認" : "取り消し"}`);
   }
 
   // ---------- Board facts ----------
@@ -394,19 +365,22 @@
     input.value = drafts.has(key) ? drafts.get(key) : serverValue;
     input.addEventListener("input", () => {
       drafts.set(key, input.value);
-      debounce(key, () => commit(input.value), 700);
-      renderSend();
+      inputs.debounce(key, () => commit(input.value));
     });
-    input.addEventListener("change", () => {
-      clearTimeout(timers.get(key));
-      timers.delete(key);
-      commit(input.value);
-    });
+    input.addEventListener("change", () => inputs.flush(key));
     return input;
   }
 
   function assumptionItem(a) {
-    const toggle = (status) => saveAssumption(a.id, a.status === status ? "hypothesis" : status);
+    const key = `a:${a.id}:${a.rev}`;
+    const save = (status, comment) => {
+      const label = { hypothesis: "取り消し", confirmed: "合っている", rejected: "違う" }[status];
+      inputs.save(key, "/api/assumption", { id: a.id, rev: a.rev, status, comment }, [a.id, label, comment].filter(Boolean).join(" "));
+    };
+    const toggle = (status) => {
+      inputs.flush(key);
+      save(a.status === status ? "hypothesis" : status);
+    };
     const note = a.unsent
       ? h("span", { class: "sb-tag", dataset: { tone: "action" }, text: "未送信" })
       : a.status === "hypothesis"
@@ -442,19 +416,20 @@
         note,
       ),
       a.status === "rejected"
-        ? textInput(`a:${a.id}`, a.comment || "", "どう違うか（任意）", (value) => {
-            const latest = board?.assumptions.find((entry) => entry.id === a.id);
-            if (latest?.status === "rejected") saveAssumption(a.id, "rejected", value);
-          })
+        ? textInput(key, a.comment || "", "どう違うか（任意）", (value) => save("rejected", value))
         : null,
     );
   }
 
   function questionItem(q) {
-    const key = `q:${q.id}`;
-    const latest = () => board?.questions.find((entry) => entry.id === q.id);
-    const typed = () => (drafts.has(key) ? drafts.get(key) : latest()?.answer?.other || "");
+    const key = `q:${q.id}:${q.rev}`;
+    const latest = () => inputs.value(key) || board?.questions.find((entry) => entry.id === q.id && entry.rev === q.rev)?.answer;
+    const typed = () => drafts.get(key) ?? latest()?.other ?? "";
     const choice = q.answer?.choice ?? null;
+    const save = (choice, other) => {
+      const label = [q.id, q.options[choice], other || (choice === null ? "取り消し" : "")].filter(Boolean).join(" ");
+      inputs.save(key, "/api/answer", { questionId: q.id, rev: q.rev, choice, other }, label);
+    };
     return h(
       "li",
       { class: "sb-question" },
@@ -473,7 +448,7 @@
                   type: "button",
                   "aria-pressed": String(choice === index),
                   dataset: { key: `${key}:${index}` },
-                  onclick: () => saveAnswer(q.id, (latest()?.answer?.choice ?? null) === index ? null : index, typed()),
+                  onclick: () => save(latest()?.choice === index ? null : index, typed()),
                 },
                 h("span", { text: option }),
                 q.recommended === index ? h("span", { class: "sb-tag", text: "推奨" }) : null,
@@ -483,7 +458,7 @@
         : null,
       q.allowOther !== false
         ? textInput(key, q.answer?.other || "", q.options.length ? "その他（選択肢にない答えや補足を書く）" : "回答を書く", (value) =>
-            saveAnswer(q.id, latest()?.answer?.choice ?? null, value),
+            save(latest()?.choice ?? null, value),
           )
         : null,
       q.answer || q.unsent
@@ -775,10 +750,19 @@
 
   async function approveSpec() {
     if (approvingSpec || !board?.spec) return;
+    const rev = board.spec.rev;
+    const hadInputs = inputs.pending();
     approvingSpec = true;
     confirmingSpec = false;
     renderMain();
-    const result = await post("/api/approve-spec", { rev: board.spec.rev }, 30000);
+    const saved = await inputs.flushPendingInputs();
+    if (!saved || hadInputs || pendingCount() || board?.spec?.rev !== rev) {
+      approvingSpec = false;
+      if (saved) showLocal("最新の仕様と未送信の回答・コメントを確認してください。", "error");
+      render();
+      return;
+    }
+    const result = await post("/api/approve-spec", { rev }, 30000);
     approvingSpec = false;
     if (result.ok === false) showLocal(result.message || "確定できませんでした。", "error");
     else localMessage = null;
@@ -870,15 +854,11 @@
     }
     requestingSpec = true;
     renderMain();
-    // Answers typed a moment ago go along with the request.
-    for (const [key, timer] of timers) {
-      clearTimeout(timer);
-      timers.delete(key);
+    if (!(await inputs.flushPendingInputs())) {
+      requestingSpec = false;
+      render();
+      return;
     }
-    for (const input of el.main.querySelectorAll("input[data-key]")) {
-      if (drafts.has(input.dataset.key)) input.dispatchEvent(new Event("change"));
-    }
-    await Promise.allSettled([...saves]);
     const result = await post("/api/request-spec", { jira }, 30000);
     requestingSpec = false;
     if (result.ok === false) showLocal(result.message || "依頼できませんでした。", "error");
@@ -1096,7 +1076,7 @@
 
   function pendingCount() {
     if (!board) return 0;
-    return unsentCount() + (el.comment.value.trim() ? 1 : 0);
+    return Math.max(unsentCount(), inputs.pending() ? 1 : 0) + (el.comment.value.trim() ? 1 : 0);
   }
 
   function renderSend() {
@@ -1104,6 +1084,23 @@
     const count = pendingCount();
     el.send.disabled = sending || count === 0;
     el.send.textContent = count ? `回答を送る（${count}）` : "回答を送る";
+    const failed = inputs.failure();
+    if (failed) {
+      const { key, path, body, label, message } = failed;
+      const disabled = inputs.busy(key);
+      el.status.dataset.state = "error";
+      el.status.replaceChildren(
+        `${message} 未保存の入力`,
+        h("input", { class: "sb-text-input", type: "text", readonly: true, value: label, "aria-label": "未保存の入力" }),
+        h("button", { class: "sb-choice", type: "button", text: "再保存", disabled, onclick: () => inputs.save(key, path, body, label) }),
+        h("button", { class: "sb-choice", type: "button", text: "破棄", disabled, onclick: () => {
+          inputs.discard(key);
+          drafts.delete(key);
+          render();
+        } }),
+      );
+      return;
+    }
     const shown = localMessage || serverStatus;
     el.status.textContent = shown.message || (count ? "送るまでエージェントには届きません。" : "");
     el.status.dataset.state = shown.state || "idle";
@@ -1180,7 +1177,7 @@
 
     // Questions the agent has just asked (new, or asked anew under the same id).
     for (const q of board.questions) {
-      const wording = JSON.stringify([q.text, q.options]);
+      const wording = JSON.stringify([q.text, q.options, q.ref]);
       if (!first && seenQuestions.get(q.id) !== wording) askedIds.add(q.id);
       seenQuestions.set(q.id, wording);
     }
@@ -1282,16 +1279,11 @@
     if (sending) return;
     sending = true;
     showLocal("送信中…");
-    // Make sure text typed a moment ago is saved before it is sent.
-    for (const [key, timer] of timers) {
-      clearTimeout(timer);
-      timers.delete(key);
+    if (!(await inputs.flushPendingInputs())) {
+      sending = false;
+      showLocal(null);
+      return;
     }
-    for (const input of el.main.querySelectorAll("input[data-key]")) {
-      if (drafts.has(input.dataset.key)) input.dispatchEvent(new Event("change"));
-    }
-    // Wait until every answer has reached the server, so that none is left out of this send.
-    await Promise.allSettled([...saves]);
     const context = activeTab in KINDS ? `${activeTab} ${KINDS[activeTab].name}` : TAB_LABEL[activeTab];
     const comment = el.comment.value.trim();
     const result = await post("/api/submit", { comment, context }, 30000);
