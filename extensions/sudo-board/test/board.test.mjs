@@ -9,8 +9,10 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, test } from "node:test";
-import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+
+const EXTENSION_URL = new URL("../extension.mjs", import.meta.url).href;
+const REGISTER_STUB_URL = new URL("./register-stub.mjs", import.meta.url).href;
 
 let dataDir;
 let projectDir;
@@ -647,16 +649,27 @@ test("the board reads the spec from its file, and shows that file", async () => 
     assert.equal((await board.post("/api/approve-spec", { rev: 1 })).status, 404);
 });
 
-test("a spec path that links outside the repository is not read", async () => {
+test("a spec path that links outside the repository is not read", async (t) => {
     const board = await openBoard("spec-link");
     const outside = await mkdtemp(join(tmpdir(), "sudo-board-outside-"));
-    await writeFile(join(outside, "secret.md"), "SECRET=abc123", "utf8");
-    await mkdir(join(projectDir, "docs"), { recursive: true });
-    await symlink(join(outside, "secret.md"), join(projectDir, "docs", "leak.md"));
-    const result = await board.update({ spec: { path: "docs/leak.md" } });
-    assert.match(result.warnings.join("\n"), /リポジトリの外を指すリンクです/);
-    assert.equal((await board.get()).spec, null);
-    await rm(outside, { recursive: true, force: true });
+    try {
+        await writeFile(join(outside, "secret.md"), "SECRET=abc123", "utf8");
+        await mkdir(join(projectDir, "docs"), { recursive: true });
+        try {
+            await symlink(join(outside, "secret.md"), join(projectDir, "docs", "leak.md"));
+        } catch (error) {
+            if (process.platform === "win32" && error?.code === "EPERM") {
+                t.skip("Windows does not allow creating symlinks in this environment (EPERM)");
+                return;
+            }
+            throw error;
+        }
+        const result = await board.update({ spec: { path: "docs/leak.md" } });
+        assert.match(result.warnings.join("\n"), /リポジトリの外を指すリンクです/);
+        assert.equal((await board.get()).spec, null);
+    } finally {
+        await rm(outside, { recursive: true, force: true });
+    }
 });
 
 test("where the board cannot read the file, text can be sent, and the board says it is unchecked", async () => {
@@ -1130,13 +1143,13 @@ test("boards are kept per repository, separate per id, and survive a restart", a
 
     // A fresh process finds the board again, with what the person had not sent yet.
     const script = `
-        await import(${JSON.stringify(fileURLToPath(new URL("../extension.mjs", import.meta.url)))});
+        await import(${JSON.stringify(EXTENSION_URL)});
         const canvas = globalThis.__sudoBoardTestSession.canvases[0];
         const board = await canvas.actions[0].handler({ instanceId: "inst-storage", input: {} });
         console.log(JSON.stringify({ title: board.title, diagrams: board.diagrams.length, unsent: board.pendingUserInput.assumptions.map((a) => a.id) }));
         process.exit(0);
     `;
-    const { stdout } = await promisify(execFile)(process.execPath, ["--import", fileURLToPath(new URL("./register-stub.mjs", import.meta.url)), "--input-type=module", "-e", script], { env: process.env });
+    const { stdout } = await promisify(execFile)(process.execPath, ["--import", REGISTER_STUB_URL, "--input-type=module", "-e", script], { env: process.env });
     assert.deepEqual(JSON.parse(stdout), { title: "備品貸出管理", diagrams: 1, unsent: ["A1"] });
 });
 
@@ -1150,7 +1163,7 @@ test("a personal or plugin copy finds the repository from root, else from the se
         const elsewhere = join(scratch, "elsewhere");
         for (const dir of [join(repoA, ".git"), join(repoA, "src", "deep"), join(repoB, ".git"), join(repoC, ".git"), elsewhere]) await mkdir(dir, { recursive: true });
         const script = `
-            await import(${JSON.stringify(fileURLToPath(new URL("../extension.mjs", import.meta.url)))});
+            await import(${JSON.stringify(EXTENSION_URL)});
             const canvas = globalThis.__sudoBoardTestSession.canvases[0];
             const project = async (instanceId) => (await canvas.actions[0].handler({ instanceId, input: {} })).project;
             const out = {};
@@ -1169,7 +1182,7 @@ test("a personal or plugin copy finds the repository from root, else from the se
         `;
         const env = { ...process.env, SUDO_BOARD_DATA_DIR: join(scratch, "data") };
         delete env.SUDO_BOARD_PROJECT_ROOT;
-        const { stdout } = await promisify(execFile)(process.execPath, ["--import", fileURLToPath(new URL("./register-stub.mjs", import.meta.url)), "--input-type=module", "-e", script], { env, cwd: elsewhere });
+        const { stdout } = await promisify(execFile)(process.execPath, ["--import", REGISTER_STUB_URL, "--input-type=module", "-e", script], { env, cwd: elsewhere });
         const out = JSON.parse(stdout.trim().split("\n").at(-1));
         const real = async (dir) => (await import("node:fs/promises")).realpath(dir);
         // Only where no folder above the temporary directory is a repository.

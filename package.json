@@ -1,0 +1,16 @@
+{
+  "name": "sudo-modeling",
+  "private": true,
+  "description": "sudoモデリングキット（GitHub Copilot 用）のテスト・検証用エントリポイント",
+  "engines": {
+    "node": ">=20.6"
+  },
+  "scripts": {
+    "test": "node scripts/run-tests.mjs",
+    "test:spec-html": "node scripts/run-tests.mjs spec-html",
+    "test:board": "node scripts/run-tests.mjs board",
+    "test:example": "node scripts/run-tests.mjs example",
+    "check:spec-html": "node scripts/run-tests.mjs spec-html-check",
+    "check:versions": "node scripts/run-tests.mjs versions"
+  }
+}
