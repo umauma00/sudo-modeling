@@ -408,9 +408,16 @@ function flushPass() {
 async function flushSaves() {
     // Yield between passes so even a continuous stream of edits cannot starve
     // open. A same-root open does not discharge our obligation to save them.
-    do {
+    const maxPasses = 32;
+    for (let pass = 0; pass < maxPasses; pass++) {
         await serializeOpen(() => commit(flushPass));
-    } while (saveTimers.size || pendingWrites.size);
+        if (!saveTimers.size && !pendingWrites.size) return;
+    }
+    // Changes joined to in-flight loads can still schedule saves. Let them
+    // settle before capturing the final batch of accepted edits.
+    log(`onClose reached ${maxPasses} save passes. Flushing one final batch.`, "warning");
+    await Promise.allSettled([...pendingWrites]);
+    await serializeOpen(() => commit(flushPass));
 }
 
 function touch(board) {
@@ -436,19 +443,20 @@ function applyChange(target, board, change) {
 
 function changeStoredBoard(target, original, change) {
     const { boardId } = original;
+    const warn = (error) => log(`Could not update board "${boardId}": ${error.message}`, "warning");
     if (target.dir === storage.dir) {
         if (boards.has(boardId)) return applyChange(storage, boards.get(boardId), change);
         const entry = loading.get(boardId);
         if (entry) {
             entry.changes.push(change);
-            return trackWrite(entry.promise);
+            return trackWrite(entry.promise.catch(warn));
         }
     }
     const file = boardFile(target, boardId);
     return trackWrite(queueFileOp(file, async () => {
         const board = await readBoard(boardId, original.title, file, original);
         await commit(() => applyChange(target, board, change));
-    }).catch((error) => log(`Could not update board "${boardId}": ${error.message}`, "warning")));
+    }).catch(warn));
 }
 
 async function loadInstances() {
@@ -685,6 +693,7 @@ const VERDICT_LABEL = { confirmed: "合っている", rejected: "違う" };
 const STATUS_WORD = { ...VERDICT_LABEL, hypothesis: "判定の取り消し" };
 
 function applyUpdate(board, input) {
+    const sending = sendingBoards.get(boardFile(storage, board.boardId))?.keys;
     const warnings = [];
     const changedDiagrams = new Set();
     const askedQuestions = [];
@@ -769,7 +778,9 @@ function applyUpdate(board, input) {
         const text = raw.text !== undefined ? cleanText(raw.text) || item.text : item.text;
         const reworded = !created && text !== item.text;
         item.text = text;
+        const previousRef = item.ref || null;
         if (raw.ref !== undefined) item.ref = cleanId(raw.ref) || null;
+        if (reworded || previousRef !== (item.ref || null)) sending?.assumptions.delete(id);
         if (raw.note !== undefined) item.note = cleanText(raw.note, 400);
         if (created) {
             item.status = "hypothesis";
@@ -833,6 +844,7 @@ function applyUpdate(board, input) {
         const text = raw.text !== undefined ? cleanText(raw.text) || item.text : item.text;
         let reasked = !created && text !== item.text;
         item.text = text;
+        const previousRef = item.ref || null;
         if (raw.ref !== undefined) item.ref = cleanId(raw.ref) || null;
         if (raw.why !== undefined) item.why = cleanText(raw.why, 400);
         const allowedBefore = item.allowOther;
@@ -867,6 +879,7 @@ function applyUpdate(board, input) {
                 if (!created) reasked = true;
             }
         }
+        if (reasked || previousRef !== (item.ref || null)) sending?.questions.delete(id);
         // A closed question asked anew under its id is a new question: show it again, instead of
         // filing it with the answered ones where nobody looks. Its old answer was taken in already.
         const wasClosed = item.closed;
@@ -943,7 +956,7 @@ function applyUpdate(board, input) {
         for (const key of ["diagrams", "assumptions", "questions", "decisions"]) {
             const ids = Array.isArray(input.remove[key]) ? input.remove[key].map(cleanId) : [];
             if (!ids.length) continue;
-            const sent = sendingBoards.get(boardFile(storage, board.boardId))?.keys?.[key];
+            const sent = sending?.[key];
             for (const id of ids) sent?.delete(id);
             const before = board[key].length;
             board[key] = board[key].filter((entry) => !ids.includes(entry.id));
@@ -1935,7 +1948,8 @@ async function withAction(ctx, apply, readOnly = false) {
             return refuse(error.message);
         }
     }
-    if (!instances || gen !== repoGeneration || staleInstances.has(instanceId)) return refuse(STALE_ACTION_MESSAGE);
+    if (gen !== repoGeneration || staleInstances.has(instanceId)) return refuse(STALE_ACTION_MESSAGE);
+    if (!instances) return refuse("ボードの対応表を利用できません。sudo-board を開き直してください。");
     activeInstances.add(instanceId);
     const boardId = boardIdFor(instanceId);
     const board = await loadBoard(boardId);
@@ -2017,6 +2031,7 @@ function updateBoard(ctx, board, checked) {
                 markRequestSeen(board);
             }
         }
+        if (board.specRequest?.state !== "requested") seenRequests.delete(boardFile(storage, boardId));
         const watching = (clients.get(boardId)?.size || 0) > 0;
         const justOpened = Date.now() - (openedAt.get(boardId) || 0) < PANEL_GRACE_MS;
         if (result.askedQuestions.length && !watching && !justOpened) {
@@ -2213,6 +2228,7 @@ const sudoBoard = createCanvas({
                 const fresh = { ...emptyBoard(boardId, title), revision, diagramSeq };
                 boards.set(boardId, fresh);
                 touch(fresh);
+                setStatus(boardId, { state: "idle", message: "" });
                 return { ok: true, revision: fresh.revision };
             }),
         },
@@ -2228,12 +2244,14 @@ const sudoBoard = createCanvas({
     onClose: flushSaves,
 });
 
+let startupWarning;
 try {
     instances = await loadInstances();
 } catch (error) {
-    log(error.message, "warning");
+    startupWarning = error.message;
 }
 session = await joinSession({ canvases: [sudoBoard] });
+if (startupWarning) log(startupWarning, "warning");
 // The agent's turns, as the session reports them. An event this runtime does not send
 // simply never arrives; the sends above and session.idle still drive the bar.
 const eventData = (event) => (event && typeof event === "object" && event.data && typeof event.data === "object" ? event.data : event || {});

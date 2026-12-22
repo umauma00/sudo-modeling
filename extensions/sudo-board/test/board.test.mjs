@@ -387,6 +387,24 @@ test("changing allowOther during submit keeps an unchanged choice sent", async (
     assert.equal((await board.post("/api/submit", {})).status, 409);
 });
 
+test("clear_board resets sending status even when the cancelled send times out", async () => {
+    const board = await modelingBoard("clear-sending");
+    const status = async () => (await (await fetch(board.origin + "/api/board?" + board.query)).json()).status;
+    await board.post("/api/answer", { questionId: "Q1", choice: 0 });
+    const held = holdSend(session, "request timed out");
+    const sending = board.post("/api/submit", {});
+    try {
+        await held.started;
+        assert.equal((await status()).state, "sending");
+        assert.ok((await board.clear()).ok);
+        assert.equal((await status()).state, "idle");
+    } finally {
+        held.release();
+    }
+    assert.equal((await sending).status, 409);
+    assert.equal((await status()).state, "idle");
+});
+
 test("clear rejects a concurrent update and hides legacy clearSeq on every view", async () => {
     const dir = await prepareBoardsDir();
     await writeFile(join(dir, "legacy-clear.json"), JSON.stringify({ clearSeq: 12 }));
@@ -428,6 +446,35 @@ test("onClose drains more than eight saves across a same-root reopen", async () 
         assert.equal(JSON.parse(await readFile(join(await boardsDir(), "many-saves.json"), "utf8")).title, "pass8");
     } finally {
         delete globalThis.__sudoBoardTestFs;
+    }
+});
+
+test("onClose bounds continuous edits and saves the last edit accepted at the limit", async () => {
+    const board = await openBoard("continuous");
+    await board.update({ title: "pass0" });
+    let pass = 0;
+    const warnings = [];
+    const log = session.log;
+    session.log = (message, { level }) => {
+        if (level === "warning" && message.includes("onClose")) warnings.push(pass);
+    };
+    globalThis.__sudoBoardTestFs = {
+        async rename(real, src, dest) {
+            // Keep editing even during the final write. Stop a broken loop for cleanup.
+            if (dest.endsWith("continuous.json") && pass < 64) await board.update({ title: "pass" + ++pass });
+            return real(src, dest);
+        },
+    };
+    try {
+        await waitFor(canvas.onClose(), "bounded close");
+        assert.deepEqual(warnings, [32]);
+        assert.equal(pass, 33);
+        const saved = JSON.parse(await readFile(join(await boardsDir(), "continuous.json"), "utf8"));
+        assert.equal(saved.title, "pass32");
+    } finally {
+        session.log = log;
+        delete globalThis.__sudoBoardTestFs;
+        await canvas.onClose();
     }
 });
 
@@ -2751,8 +2798,8 @@ test("delayed sent keys do not match cleared or reworded items and in-flight sen
             // Removal invalidates even identical replacements. A changed ref
             // invalidates the original send without needing a removal.
             const items = {
-                questions: ["removed", "moved"].map(id => ({ id, ref: "S", text: id, options: ["yes"] })),
-                assumptions: ["removed", "moved"].map(id => ({ id, ref: "S", text: id })),
+                questions: ["removed", "moved", "restored"].map(id => ({ id, ref: "S", text: id, options: ["yes"] })),
+                assumptions: ["removed", "moved", "restored"].map(id => ({ id, ref: "S", text: id })),
             };
             await updateBoard("rw-a3", items);
             const answer = async (url, id) => {
@@ -2760,7 +2807,7 @@ test("delayed sent keys do not match cleared or reworded items and in-flight sen
                 await post(url, "/api/assumption", { id, status: "confirmed" });
             };
             const origin = new URL((await canvas.open({ instanceId: "rw-a3", input: {} })).url);
-            for (const id of ["removed", "moved"]) await answer(origin, id);
+            for (const id of ["removed", "moved", "restored"]) await answer(origin, id);
             const held = holdSend(session);
             const sending = post(origin, "/api/submit", {});
             await held.started;
@@ -2771,6 +2818,12 @@ test("delayed sent keys do not match cleared or reworded items and in-flight sen
                 questions: [items.questions[0], { id: "moved", ref: "U" }],
                 assumptions: [items.assumptions[0], { id: "moved", ref: "U" }],
             });
+            await updateBoard("rw-a3", {
+                questions: [{ id: "restored", options: ["no"] }],
+                assumptions: [{ id: "restored", text: "changed" }],
+            });
+            await updateBoard("rw-a3", { questions: [items.questions[2]], assumptions: [items.assumptions[2]] });
+            await answer(back, "restored");
             await answer(back, "removed");
             await canvas.open({ instanceId: "rw-b2", input: { root: repoB } });
             held.release();
@@ -2778,7 +2831,7 @@ test("delayed sent keys do not match cleared or reworded items and in-flight sen
             await canvas.open({ instanceId: "rw-a3", input: { root: repoA } });
             const pending = (await getBoard("rw-a3")).pendingUserInput;
             for (const list of [pending.answers, pending.assumptions]) {
-                assert.deepEqual(list.map(item => item.id).sort(), ["moved", "removed"]);
+                assert.deepEqual(list.map(item => item.id).sort(), ["moved", "removed", "restored"]);
             }
 
             // Part 2 (P2-1): Returning to A before A's old send finishes refuses duplicate submit, while B is unblocked.
@@ -2911,7 +2964,7 @@ test("actions wait for persisted instanceId map restoration before resolving boa
                     },
                 };
                 await assert.rejects(canvas.open({ instanceId: "alias", input: { boardId: "other", root: repoA } }), /対応表/);
-                assert.equal((await clearBoard("alias")).ok, false);
+                assert.match((await clearBoard("alias")).error, /対応表/);
             }
             const order = [];
             const instStarted = defer();
