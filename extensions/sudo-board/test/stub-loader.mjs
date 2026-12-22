@@ -7,3 +7,12 @@ export async function resolve(specifier, context, nextResolve) {
     }
     return nextResolve(specifier, context);
 }
+
+// Exercise the real queues and SSE handlers without exposing test APIs at runtime.
+export async function load(url, context, nextLoad) {
+    const result = await nextLoad(url, context);
+    if (url === new URL("../extension.mjs", import.meta.url).href) {
+        result.source += "\nexport { writeJsonAtomically, saveNow, emptyBoard, serveBoard, broadcast, keepAlive, clients };";
+    }
+    return result;
+}

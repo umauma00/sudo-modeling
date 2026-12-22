@@ -13,7 +13,7 @@
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
@@ -141,11 +141,31 @@ function localDate() {
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+// Allow short-lived Windows sharing conflicts without holding the file queue
+// for more than 70 ms of backoff (less than the 150 ms save debounce).
+const RENAME_DELAYS = [10, 20, 40];
+const RETRYABLE_RENAME_ERRORS = new Set(["EPERM", "EACCES", "EBUSY"]);
+
 async function writeJsonAtomically(file, value) {
     await mkdir(dirname(file), { recursive: true });
-    const tmp = `${file}.${process.pid}.tmp`;
-    await writeFile(tmp, `${JSON.stringify(value, null, 2)}\n`, "utf8");
-    await rename(tmp, file);
+    const tmp = `${file}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`;
+    try {
+        await writeFile(tmp, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+        for (let attempt = 0; ; attempt++) {
+            try {
+                await rename(tmp, file);
+                return; // The rename consumed the temporary file.
+            } catch (error) {
+                if (!RETRYABLE_RENAME_ERRORS.has(error.code) || attempt >= RENAME_DELAYS.length) throw error;
+                await new Promise((resolve) => setTimeout(resolve, RENAME_DELAYS[attempt]));
+            }
+        }
+    } catch (error) {
+        await unlink(tmp).catch((cleanup) => {
+            if (cleanup.code !== "ENOENT") log(`Could not remove "${tmp}": ${cleanup.message}`, "warning");
+        });
+        throw error;
+    }
 }
 
 // ---------- What a person has said, and what of it has reached the agent ----------
@@ -383,9 +403,12 @@ async function saveSnapshot(target, file, board) {
     try {
         await writeJsonAtomically(file, board);
         if (!target.noted) {
-            target.noted = true;
             const project = join(target.dir, "project.json");
-            await queueFileOp(project, () => writeJsonAtomically(project, { root: target.root }));
+            await queueFileOp(project, async () => {
+                if (target.noted) return;
+                await writeJsonAtomically(project, { root: target.root });
+                target.noted = true;
+            });
         }
     } catch (error) {
         log(`Could not save board "${board.boardId}": ${error.message}`, "warning");
@@ -1374,9 +1397,27 @@ function checkToken(value) {
     return candidate.length === tokenBuffer.length && timingSafeEqual(candidate, tokenBuffer);
 }
 
+function removeClient(boardId, res) {
+    const set = clients.get(boardId);
+    if (set?.delete(res) && !set.size) clients.delete(boardId);
+}
+
+function writeEventStream(boardId, res, payload, headers) {
+    try {
+        if (!res.destroyed && !res.writableEnded) {
+            if (headers) res.writeHead(200, headers);
+            res.write(payload);
+            return;
+        }
+    } catch {
+        // One dropped connection must not interrupt delivery to the others.
+    }
+    removeClient(boardId, res);
+}
+
 function broadcast(boardId, event, data) {
     const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-    for (const res of clients.get(boardId) || []) res.write(payload);
+    for (const res of clients.get(boardId) || []) writeEventStream(boardId, res, payload);
 }
 
 function disconnectAllClients() {
@@ -1385,7 +1426,7 @@ function disconnectAllClients() {
     for (const set of all) {
         for (const res of set) {
             try {
-                if (!res.writableEnded) res.end();
+                if (!res.destroyed && !res.writableEnded) res.end();
             } catch {
                 // Closing a dropped connection must not block switching repositories.
             }
@@ -1395,9 +1436,12 @@ function disconnectAllClients() {
 
 // A comment line now and then keeps the event stream open through anything that drops
 // quiet connections.
-setInterval(() => {
-    for (const set of clients.values()) for (const res of set) res.write(": keep-alive\n\n");
-}, 20000).unref();
+function keepAlive() {
+    for (const [boardId, set] of clients) {
+        for (const res of set) writeEventStream(boardId, res, ": keep-alive\n\n");
+    }
+}
+setInterval(keepAlive, 20000).unref();
 
 // Whether the agent is working right now, for the panel's "考え中" bar. There is one agent
 // per session, so this is one value for every board. Comes from the session's turn events
@@ -1552,23 +1596,26 @@ async function serveBoard(req, res, url, board, body) {
     }
 
     if (req.method === "GET" && url.pathname === "/events") {
-        res.writeHead(200, {
-            "content-type": "text/event-stream; charset=utf-8",
-            "cache-control": "no-store",
-            connection: "keep-alive",
-            "x-accel-buffering": "no",
-        });
         let set = clients.get(boardId);
         if (!set) {
             set = new Set();
             clients.set(boardId, set);
         }
         set.add(res);
-        req.on("close", () => set.delete(res));
-        res.write("retry: 1500\n\n");
-        res.write(`event: board\ndata: ${JSON.stringify(publicBoard(board))}\n\n`);
-        res.write(`event: status\ndata: ${JSON.stringify(statuses.get(boardId) || { state: "idle", message: "" })}\n\n`);
-        res.write(`event: agent\ndata: ${JSON.stringify(agentActivity)}\n\n`);
+        const remove = () => removeClient(boardId, res);
+        req.on("close", remove);
+        res.on("close", remove);
+        res.on("error", remove);
+        const initial = "retry: 1500\n\n" +
+            `event: board\ndata: ${JSON.stringify(publicBoard(board))}\n\n` +
+            `event: status\ndata: ${JSON.stringify(statuses.get(boardId) || { state: "idle", message: "" })}\n\n` +
+            `event: agent\ndata: ${JSON.stringify(agentActivity)}\n\n`;
+        writeEventStream(boardId, res, initial, {
+            "content-type": "text/event-stream; charset=utf-8",
+            "cache-control": "no-store",
+            connection: "keep-alive",
+            "x-accel-buffering": "no",
+        });
         return;
     }
 

@@ -16,3 +16,4 @@ export const realpath = wrap("realpath");
 export const rename = wrap("rename");
 export const stat = wrap("stat");
 export const writeFile = wrap("writeFile");
+export const unlink = wrap("unlink");
