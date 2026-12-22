@@ -2,7 +2,7 @@
 //
 // The server owns the board. This file renders it, keeps what the person is
 // typing safe across live updates, and posts answers back as they are made.
-import { pendingInputs } from "./inputs.js";
+import { pendingInputs, toggleState } from "./inputs.js";
 
 (() => {
   "use strict";
@@ -64,7 +64,12 @@ import { pendingInputs } from "./inputs.js";
   let mermaidSeq = 0;
 
   const drafts = new Map(); // input key -> text typed but not yet echoed back by the server
-  const inputs = pendingInputs(post, renderSend);
+  const syncChoices = new Map();
+  const inputs = pendingInputs(post, (key) => {
+    for (const sync of syncChoices.get(key) || []) sync();
+    renderSend();
+  });
+  let shownFailure = null;
   const openDetails = new Set();
   const svgCache = new Map(); // diagram id -> { rev, source, theme, svg, error }
   const rendering = new Set();
@@ -123,7 +128,7 @@ import { pendingInputs } from "./inputs.js";
         // Non-JSON error body.
       }
       if (!res.ok && data.ok !== false) data = { ok: false, message: `保存できませんでした（HTTP ${res.status}）。` };
-      return data;
+      return res.ok ? data : { ...data, status: res.status };
     } catch {
       if (control.signal.aborted) return { ok: false, message: "応答がありませんでした。チャットに届いているかを確かめてから、必要ならもう一度試してください。" };
       return { ok: false, message: "ボードに接続できません。パネルを開き直してください。" };
@@ -371,16 +376,37 @@ import { pendingInputs } from "./inputs.js";
     return input;
   }
 
+  function choiceButton(key, state, select, props, ...children) {
+    const button = h("button", {
+      class: "sb-choice",
+      type: "button",
+      ...props,
+      // 同じ欄からのクリックでは、change が先に書きかけの値を送るのを防ぐ。
+      onmousedown: (event) => {
+        if (event.button === 0 && document.activeElement?.dataset.key === key) event.preventDefault();
+      },
+      onclick: () => select(state().next),
+    }, ...children);
+    const sync = () => button.setAttribute("aria-pressed", String(state().pressed));
+    sync();
+    if (!syncChoices.has(key)) syncChoices.set(key, []);
+    syncChoices.get(key).push(sync);
+    return button;
+  }
+
   function assumptionItem(a) {
     const key = `a:${a.id}:${a.rev}`;
     const save = (status, comment) => {
+      if (status !== "rejected") drafts.delete(key);
       const label = { hypothesis: "取り消し", confirmed: "合っている", rejected: "違う" }[status];
       inputs.save(key, "/api/assumption", { id: a.id, rev: a.rev, status, comment }, [a.id, label, comment].filter(Boolean).join(" "));
     };
-    const toggle = (status) => {
-      inputs.flush(key);
-      save(a.status === status ? "hypothesis" : status);
-    };
+    const verdict = (status, text, suffix) => choiceButton(
+      key,
+      () => toggleState(a, inputs.saving(key), "status", status, "hypothesis"),
+      save,
+      { text, dataset: { verdict: status, key: `a:${a.id}:${suffix}` } },
+    );
     const note = a.unsent
       ? h("span", { class: "sb-tag", dataset: { tone: "action" }, text: "未送信" })
       : a.status === "hypothesis"
@@ -397,22 +423,8 @@ import { pendingInputs } from "./inputs.js";
       h(
         "div",
         { class: "sb-item-row" },
-        h("button", {
-          class: "sb-choice",
-          type: "button",
-          text: "合っている",
-          "aria-pressed": String(a.status === "confirmed"),
-          dataset: { verdict: "confirmed", key: `a:${a.id}:ok` },
-          onclick: () => toggle("confirmed"),
-        }),
-        h("button", {
-          class: "sb-choice",
-          type: "button",
-          text: "違う",
-          "aria-pressed": String(a.status === "rejected"),
-          dataset: { verdict: "rejected", key: `a:${a.id}:no` },
-          onclick: () => toggle("rejected"),
-        }),
+        verdict("confirmed", "合っている", "ok"),
+        verdict("rejected", "違う", "no"),
         note,
       ),
       a.status === "rejected"
@@ -423,9 +435,8 @@ import { pendingInputs } from "./inputs.js";
 
   function questionItem(q) {
     const key = `q:${q.id}:${q.rev}`;
-    const latest = () => inputs.value(key) || board?.questions.find((entry) => entry.id === q.id && entry.rev === q.rev)?.answer;
+    const latest = () => inputs.saving(key) || board?.questions.find((entry) => entry.id === q.id && entry.rev === q.rev)?.answer;
     const typed = () => drafts.get(key) ?? latest()?.other ?? "";
-    const choice = q.answer?.choice ?? null;
     const save = (choice, other) => {
       const label = [q.id, q.options[choice], other || (choice === null ? "取り消し" : "")].filter(Boolean).join(" ");
       inputs.save(key, "/api/answer", { questionId: q.id, rev: q.rev, choice, other }, label);
@@ -441,15 +452,11 @@ import { pendingInputs } from "./inputs.js";
             "div",
             { class: "sb-options", role: "group", "aria-label": "選択肢" },
             q.options.map((option, index) =>
-              h(
-                "button",
-                {
-                  class: "sb-choice",
-                  type: "button",
-                  "aria-pressed": String(choice === index),
-                  dataset: { key: `${key}:${index}` },
-                  onclick: () => save(latest()?.choice === index ? null : index, typed()),
-                },
+              choiceButton(
+                key,
+                () => toggleState(q.answer, inputs.saving(key), "choice", index, null),
+                (next) => save(next, typed()),
+                { dataset: { key: `${key}:${index}` } },
                 h("span", { text: option }),
                 q.recommended === index ? h("span", { class: "sb-tag", text: "推奨" }) : null,
               ),
@@ -795,7 +802,7 @@ import { pendingInputs } from "./inputs.js";
         h(
           "div",
           { class: "sb-item-row" },
-          h("button", { class: "sb-primary", type: "button", text: "確かめたので確定する", dataset: { key: "spec:yes" }, onclick: approveSpec }),
+          h("button", { class: "sb-primary", type: "button", text: "確かめたので確定する", disabled: approvingSpec || unsent > 0, dataset: { key: "spec:yes" }, onclick: approveSpec }),
           h("button", {
             class: "sb-choice",
             type: "button",
@@ -813,7 +820,7 @@ import { pendingInputs } from "./inputs.js";
       "div",
       { class: "sb-spec-bar" },
       h("span", { class: "sb-state", dataset: { tone: "pencil" }, text: "下書き" }),
-      unsent ? h("span", { class: "sb-tag", dataset: { tone: "action" }, text: "送っていない回答やコメントがあります。先に送るか、消してください。" }) : null,
+      h("span", { class: "sb-tag", hidden: !unsent, dataset: { tone: "action", unsent: "" }, text: "送っていない回答やコメントがあります。先に送るか、消してください。" }),
       copy,
       h("button", {
         class: "sb-primary",
@@ -1051,6 +1058,7 @@ import { pendingInputs } from "./inputs.js";
     const selection = key && "selectionStart" in active ? [active.selectionStart, active.selectionEnd] : null;
     const scroll = el.main.scrollTop;
 
+    syncChoices.clear();
     const view = activeTab in KINDS ? kindView(activeTab) : activeTab === "terms" ? termsView() : activeTab === "spec" ? specView() : summaryView();
     // Figures take the whole width; the text views keep to a readable line length.
     el.main.dataset.view = activeTab in KINDS ? "figures" : "text";
@@ -1082,17 +1090,31 @@ import { pendingInputs } from "./inputs.js";
   function renderSend() {
     el.comment.placeholder = activeTab === "spec" ? "仕様への指摘や補足（R3 のような行をクリックすると、その ID が入ります）" : "指摘や補足（図の要素をクリックすると、その名前が入ります）";
     const count = pendingCount();
+    if (activeTab === "spec") {
+      const approve = el.main.querySelector('[data-key="spec:approve"], [data-key="spec:yes"]');
+      if (approve) approve.disabled = approvingSpec || count > 0;
+      const warning = el.main.querySelector("[data-unsent]");
+      if (warning) warning.hidden = !count;
+    }
     el.send.disabled = sending || count === 0;
     el.send.textContent = count ? `回答を送る（${count}）` : "回答を送る";
     const failed = inputs.failure();
     if (failed) {
-      const { key, path, body, label, message } = failed;
+      const { key, path, body, label, message, status } = failed;
       const disabled = inputs.busy(key);
+      const remaining = inputs.failureCount() - 1;
+      const countText = remaining ? `（ほか ${remaining} 件）` : "";
+      if (shownFailure?.failed === failed && shownFailure.disabled === disabled) {
+        if (shownFailure.countNode.textContent !== countText) shownFailure.countNode.textContent = countText;
+        return;
+      }
+      const countNode = h("span", { text: countText });
+      shownFailure = { failed, disabled, countNode };
       el.status.dataset.state = "error";
       el.status.replaceChildren(
-        `${message} 未保存の入力`,
+        `${message} 未保存の入力`, countNode,
         h("input", { class: "sb-text-input", type: "text", readonly: true, value: label, "aria-label": "未保存の入力" }),
-        h("button", { class: "sb-choice", type: "button", text: "再保存", disabled, onclick: () => inputs.save(key, path, body, label) }),
+        h("button", { class: "sb-choice", type: "button", text: "再保存", disabled: disabled || status === 404 || status === 409, onclick: () => inputs.save(key, path, body, label) }),
         h("button", { class: "sb-choice", type: "button", text: "破棄", disabled, onclick: () => {
           inputs.discard(key);
           drafts.delete(key);
@@ -1101,6 +1123,7 @@ import { pendingInputs } from "./inputs.js";
       );
       return;
     }
+    shownFailure = null;
     const shown = localMessage || serverStatus;
     el.status.textContent = shown.message || (count ? "送るまでエージェントには届きません。" : "");
     el.status.dataset.state = shown.state || "idle";
@@ -1267,8 +1290,6 @@ import { pendingInputs } from "./inputs.js";
   el.comment.addEventListener("input", () => {
     localMessage = null;
     renderSend();
-    // A comment not yet sent holds back the confirmation of the spec.
-    if (activeTab === "spec") renderMain();
   });
 
   el.comment.addEventListener("keydown", (event) => {

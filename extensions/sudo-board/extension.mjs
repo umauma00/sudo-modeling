@@ -320,9 +320,10 @@ async function readBoard(boardId, title, file, fallback) {
     board.diagramSeq = Math.max(Number(board.diagramSeq) || 0, ...board.diagrams.map((d) => Number(d.rev) || 0));
     // 旧形式にも版を割り当てる。削除・クリア後に同じ id が戻っても版は再利用しない。
     const items = [...board.questions, ...board.assumptions, ...board.decisions];
-    board.itemSeq = Math.max(Number(board.itemSeq) || 0, ...items.map((item) => Number(item.rev) || 0));
+    const validRev = (n) => Number.isSafeInteger(n) && n > 0;
+    board.itemSeq = Math.max(validRev(board.itemSeq) ? board.itemSeq : 0, ...items.map((item) => validRev(item.rev) ? item.rev : 0));
     for (const item of items) {
-        if (!Number.isSafeInteger(item.rev) || item.rev < 1) item.rev = ++board.itemSeq;
+        if (!validRev(item.rev)) item.rev = ++board.itemSeq;
     }
     // Older boards could confirm empty specs or specs without both header lines.
     if (board.spec && validateSpecText(board.spec.text)) {
@@ -710,6 +711,9 @@ function applyUpdate(board, input) {
     const sending = sendingBoards.get(boardFile(storage, board.boardId))?.keys;
     const warnings = [];
     const initialSeq = board.itemSeq;
+    // 同じ確認の再送は許すが、この呼び出しで採番された版は予測できても確認させない。
+    const cannotConfirm = (item, current, rev) =>
+        item.rev > initialSeq || (current !== "confirmed" && rev !== item.rev);
     const changedDiagrams = new Set();
     const askedQuestions = [];
     let changed = false;
@@ -817,7 +821,7 @@ function applyUpdate(board, input) {
                 // The person has said something the agent has not heard yet. Never overwrite it
                 // unseen: refuse, and pass on what the person said.
                 warnings.push(`仮定 "${id}" には、ユーザーがボードで付けた、まだ送られていない判定（${STATUS_WORD[item.status]}${item.comment ? `: 「${item.comment}」` : ""}）があります。status は変えていません。この判定を踏まえ、必要ならユーザーに確かめてください。受け取ったことを伝えるには、同じ判定（"${item.status}"）を送ります。`);
-            } else if (!created && (revised || (status === "confirmed" && (raw.rev !== item.rev || item.rev > initialSeq)))) {
+            } else if (!created && (revised || (status === "confirmed" && cannotConfirm(item, item.status, raw.rev)))) {
                 warnings.push(`仮定 "${id}" の判定は変更していません。get_board で内容を確かめ、現在の rev を指定して別に更新してください。`);
             } else {
                 named = true;
@@ -968,10 +972,12 @@ function applyUpdate(board, input) {
         if (raw.ref !== undefined) item.ref = ref;
         if (created || revised) item.rev = ++board.itemSeq;
         if (revised) {
-            item.confidence = "hypothesis";
-            delete item.by;
-            warnings.push(`決定 "${id}" の内容が変わったので、仮置きに戻しました。確認後に現在の rev を指定して更新してください。`);
-        } else if (!created && raw.confidence === "confirmed" && (raw.rev !== item.rev || item.rev > initialSeq)) {
+            if (item.confidence === "confirmed" || item.by) {
+                item.confidence = "hypothesis";
+                delete item.by;
+                warnings.push(`決定 "${id}" の内容が変わったので、仮置きに戻しました。確認後に現在の rev を指定して更新してください。`);
+            }
+        } else if (!created && raw.confidence === "confirmed" && cannotConfirm(item, item.confidence, raw.rev)) {
             warnings.push(`決定 "${id}" の確度は変更していません。get_board で内容を確かめ、現在の rev を指定してください。`);
         } else {
             if (raw.by !== undefined) item.by = cleanText(raw.by, 80);
@@ -1699,7 +1705,7 @@ function buildPrompt(board, pending, comment, context) {
         "sudo-modeling スキルの手順で続けてください。",
         `1. 回答を決定として記録する（update_board の decisions）。確度は答え方で決める。言い切った回答は confirmed、「たぶん」「とりあえず」のような留保つきは hypothesis、「分からない」は unverified。by には、回答した人の名前が分かるときだけ名前を書き、分からなければ「ボードの回答」と書く。${pending.diagrams.length ? "「この図で合っている」とされた図は、「（図のタイトル）の図は、人が見て合っていると確かめた」という confirmed の決定にし、ref にその図の id を付ける。取り消されたときは、その決定を hypothesis に戻す。" : ""}`,
         "2. 影響する図・仮定・用語を更新し、回答済みの質問は closed: true にする。「違う」とされた仮定は、正しい内容が分かれば決定に残して remove する。分からなければ新しい質問にして、仮定は remove する。",
-        "3. 次の分かれ目（違っていたら作る範囲・データの形・業務のルールが変わるもの）だけを、図を指す選択式の質問にして、update_board の questions でボードに出す（0〜3 問。なければ出さない）。チャットにだけ書かない。新しい質問には、まだ使っていない id を付ける。選択肢に「その他」「どれでもない」は入れない（ボードに自由記述欄がある）。質問がないときは、stage.note に次に何をするかを書く。新しく描いた図には、描くために置いた仮定（暫定値を含む）を必ず ref で付ける。細部は質問にせず、暫定値の一覧にする。前の暫定値の一覧で直されなかったものは、canvas.md の「ボードから回答が届いたとき」の 5 のとおり、その仮定に status: \"confirmed\" を送る。",
+        "3. 次の分かれ目（違っていたら作る範囲・データの形・業務のルールが変わるもの）だけを、図を指す選択式の質問にして、update_board の questions でボードに出す（0〜3 問。なければ出さない）。チャットにだけ書かない。新しい質問には、まだ使っていない id を付ける。選択肢に「その他」「どれでもない」は入れない（ボードに自由記述欄がある）。質問がないときは、stage.note に次に何をするかを書く。新しく描いた図には、描くために置いた仮定（暫定値を含む）を必ず ref で付ける。細部は質問にせず、暫定値の一覧にする。前の暫定値の一覧で直されなかったものは、canvas.md の「ボードから回答が届いたとき」の 5 のとおり、get_board でその仮定を確認し、必ず現在の rev と一緒に status: \"confirmed\" を送る。",
         "1〜3 は 1 回の update_board でまとめて送る。",
         "4. docs/model 配下のファイルも同じ内容に更新する。",
         "チャットには、変わった点と次に見てほしい箇所だけを短く書いてください。質問の全文はチャットに繰り返さないでください。",

@@ -180,6 +180,9 @@ test("refuses requests without the token, from another origin, or for another ho
             .end();
     });
     assert.equal(foreignHost, 403, "a request that names another host is refused, even with the token");
+    const inputs = await fetch(`${board.origin}/inputs.js`);
+    assert.equal(inputs.status, 200);
+    assert.match(inputs.headers.get("content-type"), /^text\/javascript(?:;|$)/);
     const page = await fetch(`${board.origin}/?${board.query}`);
     assert.equal(page.status, 200);
     assert.match(page.headers.get("content-security-policy"), /script-src 'self'/);
@@ -385,6 +388,56 @@ test("決定と仮定の変更で確認を外し、別操作で現行版だけ�
     assert.ok(!decision.by);
 });
 
+test("未送信の確認を同じ判定で受け取り、確認済み決定の by も版なしで補正できる", async () => {
+    const board = await openBoard("ack-confirmed");
+    await board.update({
+        assumptions: [{ id: "A", text: "仮定" }],
+        decisions: [{ id: "D", text: "決定", confidence: "confirmed", by: "旧" }],
+    });
+    assert.equal((await board.post("/api/assumption", { id: "A", status: "confirmed" })).status, 200);
+    assert.equal((await board.get()).assumptions[0].unsent, true);
+    const result = await board.update({
+        assumptions: [{ id: "A", status: "confirmed" }],
+        decisions: [{ id: "D", confidence: "confirmed", by: "新" }],
+    });
+    assert.deepEqual(result.warnings, []);
+    const { assumptions: [a], decisions: [d] } = await board.get();
+    assert.deepEqual([a.status, a.statusBy, a.unsent], ["confirmed", "user", false]);
+    assert.deepEqual([d.confidence, d.by], ["confirmed", "新"]);
+});
+
+test("改訂直後の版を予測して同じ更新の次の要素で確認することはできない", async () => {
+    const board = await openBoard("predict-rev");
+    await board.update({ assumptions: [{ id: "A", text: "旧" }], decisions: [{ id: "D", text: "旧" }] });
+    const seq = (await board.get()).decisions[0].rev;
+    await board.update({
+        assumptions: [{ id: "A", text: "新" }, { id: "A", status: "confirmed", rev: seq + 1 }],
+        decisions: [{ id: "D", text: "新" }, { id: "D", confidence: "confirmed", rev: seq + 2, by: "担当者" }],
+    });
+    const { assumptions: [a], decisions: [d] } = await board.get();
+    assert.deepEqual([a.rev, d.rev], [seq + 1, seq + 2]);
+    assert.deepEqual([a.status, d.confidence, d.by], ["hypothesis", "hypothesis", undefined]);
+});
+
+test("確認も by もない決定の改訂では確度を維持し、格下げを警告しない", async () => {
+    const board = await openBoard("edit-unverified");
+    await board.update({ decisions: [{ id: "D", text: "旧", confidence: "unverified" }, { id: "H", text: "旧" }] });
+    const result = await board.update({ decisions: [{ id: "D", text: "新" }, { id: "H", text: "新" }] });
+    assert.deepEqual(result.warnings, []);
+    assert.deepEqual((await board.get()).decisions.map((d) => d.confidence), ["unverified", "hypothesis"]);
+});
+
+test("不正な itemSeq と版を読み込んでも有効な最大版から整数で採番する", async () => {
+    const dir = await prepareBoardsDir();
+    await writeFile(join(dir, "bad-seq.json"), JSON.stringify({
+        itemSeq: 10.5,
+        decisions: [4, -1, 8.5, 1e20].map((rev, i) => ({ id: `D${i}`, text: "決定", rev })),
+    }));
+    const board = await openBoard("bad-seq");
+    await board.update({ decisions: [{ id: "D4", text: "追加" }] });
+    assert.deepEqual((await board.get()).decisions.map((d) => d.rev), [4, 5, 6, 7, 8]);
+});
+
 test("allowOther を有効にしても推奨先は同じ選択肢", async () => {
     const board = await openBoard("recommended");
     await board.update({ questions: [{ id: "Q", text: "質問", allowOther: false, options: ["その他", "A", "B"], recommended: 1 }] });
@@ -429,6 +482,7 @@ test("submit sends one prompt with answers, verdicts and the comment", async () 
     // Nor to ask a fixed number of questions: only the forks, details as provisional values.
     assert.ok(prompt.includes("（0〜3 問。なければ出さない）"));
     assert.ok(prompt.includes("細部は質問にせず、暫定値の一覧にする。"));
+    assert.match(prompt, /get_board でその仮定を確認し、必ず現在の rev と一緒に status: "confirmed"/);
     assert.ok(!prompt.includes("2〜3 問"));
     assert.ok(!prompt.includes("この図で合っている"), "no word on checked drawings when none was checked");
     // The next questions go on the board, not only in the chat, and without a その他 choice.

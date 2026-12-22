@@ -1,3 +1,9 @@
+// 失敗した入力は再保存用にだけ保持し、表示と次の操作は同じ値から決める。
+export function toggleState(saved, saving, field, option, cleared) {
+  const pressed = (saving ?? saved)?.[field] === option;
+  return { pressed, next: pressed ? cleared : option };
+}
+
 // タブを離れても、入力したときの版・値・保存処理を一緒に持っておく。
 export function pendingInputs(post, onChange) {
   const timers = new Map();
@@ -12,24 +18,31 @@ export function pendingInputs(post, onChange) {
       commit();
     };
     timers.set(key, { timer: setTimeout(flush, 700), flush });
-    onChange();
+    onChange(key);
   }
 
   function save(key, path, body, label) {
+    clearTimeout(timers.get(key)?.timer);
+    timers.delete(key);
     // 同じ項目の保存を直列化し、古い応答で新しい入力を消さない。
     const previous = saves.get(key)?.promise;
     const entry = { key, path, body, label };
     saves.set(key, entry);
     entry.promise = (async () => {
       if (previous) await previous;
-      const result = await post(path, body);
+      let result;
+      try {
+        result = await post(path, body);
+      } catch (error) {
+        result = { ok: false, message: error?.message };
+      }
       if (saves.get(key) !== entry) return;
       saves.delete(key);
       if (result.ok) failures.delete(key);
-      else failures.set(key, { ...entry, message: result.message || "保存できませんでした。" });
-      onChange();
+      else failures.set(key, { ...entry, status: result.status, message: result.message || "保存できませんでした。" });
+      onChange(key);
     })();
-    onChange();
+    onChange(key);
   }
 
   async function flushPendingInputs() {
@@ -45,7 +58,8 @@ export function pendingInputs(post, onChange) {
     debounce, save, flushPendingInputs,
     flush: (key) => timers.get(key)?.flush(),
     pending: () => timers.size + saves.size + failures.size > 0,
-    value: (key) => (saves.get(key) || failures.get(key))?.body,
+    saving: (key) => saves.get(key)?.body,
+    failureCount: () => failures.size,
     failure: () => failures.values().next().value,
     busy: (key) => saves.has(key) || timers.has(key),
     discard: (key) => failures.delete(key),
