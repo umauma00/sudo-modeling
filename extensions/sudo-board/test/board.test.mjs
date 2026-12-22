@@ -754,6 +754,102 @@ const SPEC = ["# 備品貸出管理: 引き渡し仕様", "", "- 状態: 下書�
 const SPEC_PATH = ".github/specs/ABC-123/spec.md";
 const stampedLines = (text) => text.split("\n").filter((line) => /^- (状態|承認): /.test(line)).slice(0, 2);
 
+for (const [kind, content] of [["deleted", null], ["empty", " \n"], ["oversized", "a".repeat(80001)], ["too many bytes", "a".repeat(320001)]]) {
+    test(`a confirmed spec loses sync when its file is ${kind}`, async () => {
+        const board = await openBoard("sync-" + kind.replaceAll(" ", "-"));
+        const path = "sync.md";
+        await writeProjectFile(path, SPEC);
+        await board.update({ spec: { path } });
+        await board.update({ spec: { status: "confirmed", rev: 1 } });
+        const confirmed = (await board.get()).spec;
+        assert.equal(confirmed.status, "confirmed");
+        await writeProjectFile(path, confirmed.text);
+        assert.equal((await board.update({ spec: { path } })).spec.inSync, true);
+
+        if (content === null) await rm(join(projectDir, path));
+        else await writeProjectFile(path, content);
+        assert.equal((await board.update({ spec: { path } })).spec.inSync, false);
+        const saved = (await board.get()).spec;
+        assert.deepEqual([saved.text, saved.inSync, saved.syncedRev], [confirmed.text, false, null]);
+        await writeProjectFile(path, confirmed.text);
+        assert.equal((await board.update({ spec: { path } })).spec.inSync, true);
+    });
+}
+
+for (const [kind, text] of [
+    ["missing", "# 仕様\n\n## ルール\n本文"],
+    ["duplicate", "- 承認: （未承認）\n" + SPEC],
+    ["status twice", "- 状態: 下書き\n" + SPEC],
+    ["headers alone", SPEC.split("## ")[0]],
+]) {
+    test(`invalid spec headers block both approvals: ${kind}`, async () => {
+        const board = await openBoard("invalid-" + kind.replaceAll(" ", "-"));
+        const path = "invalid.md";
+        await writeProjectFile(path, text);
+        const { spec } = await board.update({ spec: { path } });
+        const result = await board.update({ spec: { status: "confirmed", rev: spec.rev } });
+        assert.equal(result.spec.status, "draft");
+        assert.ok(result.warnings.length);
+        assert.equal((await board.post("/api/approve-spec", { rev: spec.rev })).status, 409);
+    });
+}
+
+test("a spec that exceeds the limit after stamping cannot be approved", async () => {
+    const board = await openBoard("spec-stamp-limit");
+    const { spec } = await board.update({ spec: { text: SPEC.padEnd(80000, "a") } });
+    const result = await board.update({ spec: { status: "confirmed", rev: spec.rev } });
+    assert.equal(result.spec.status, "draft");
+    assert.match(result.warnings[0], /長すぎます/);
+    assert.equal((await board.post("/api/approve-spec", { rev: spec.rev })).status, 409);
+});
+
+test("a legacy invalid confirmation loses sync and its revision is not reused", async () => {
+    const dir = await prepareBoardsDir();
+    const spec = { text: "本文だけ", status: "confirmed", rev: 7, syncedRev: 7 };
+    await writeFile(join(dir, "legacy-spec.json"), JSON.stringify({ spec }), "utf8");
+    const board = await openBoard("legacy-spec");
+    const restored = (await board.get()).spec;
+    assert.deepEqual([restored.status, restored.inSync], ["draft", false]);
+    await board.update({ spec: null });
+    assert.equal((await board.update({ spec: { text: SPEC } })).spec.rev, 8);
+});
+
+test("an empty spec file cannot be approved even on retry", async () => {
+    const board = await openBoard("empty-retry");
+    const path = "empty.md";
+    await writeProjectFile(path, SPEC);
+    await board.update({ spec: { path } });
+    await writeProjectFile(path, "");
+    for (let i = 0; i < 2; i++) {
+        const { rev } = (await board.get()).spec;
+        assert.equal((await board.post("/api/approve-spec", { rev })).status, 409);
+    }
+    const { spec } = await board.get();
+    assert.deepEqual([spec.status, spec.text, spec.inSync], ["draft", SPEC, false]);
+});
+
+test("withdrawing a spec retires its approval revision", async () => {
+    const board = await openBoard("spec-retire");
+    const { spec } = await board.update({ spec: { text: SPEC } });
+    await board.update({ spec: null });
+    await board.update({ spec: { text: SPEC + "変更" } });
+    assert.equal((await board.post("/api/approve-spec", { rev: spec.rev })).status, 409);
+    const result = await board.update({ spec: { status: "confirmed", rev: spec.rev } });
+    assert.equal(result.spec.status, "draft");
+    assert.ok(result.spec.rev > spec.rev);
+});
+
+test("moving identical spec text retires its approval revision", async () => {
+    const board = await openBoard("spec-move");
+    await writeProjectFile("first.md", SPEC);
+    await writeProjectFile("second.md", SPEC);
+    const { spec } = await board.update({ spec: { path: "first.md" } });
+    const result = await board.update({ spec: { path: "second.md", status: "confirmed", rev: spec.rev } });
+    assert.equal(result.spec.status, "draft");
+    assert.equal((await board.post("/api/approve-spec", { rev: spec.rev })).status, 409);
+});
+
+
 test("the board reads the spec from its file, and shows that file", async () => {
     const board = await openBoard("spec-file", "備品貸出管理");
     // A file as an editor on Windows might save it: BOM, CRLF, trailing newline.
@@ -995,12 +1091,12 @@ test("a confirmation that cannot be delivered is undone, without losing text tha
     assert.ok(state.spec.text.includes("1 セットずつ"), "the newer text is kept");
     assert.equal(state.spec.status, "draft");
 
-    // A spec without the header lines is confirmed without changing its text.
+    // Text supplied without a readable file still needs both header lines.
     await board.update({ spec: { text: "見出しのない仕様" } });
     const plain = (await board.get()).spec;
-    assert.equal((await board.post("/api/approve-spec", { rev: plain.rev })).status, 200);
+    assert.equal((await board.post("/api/approve-spec", { rev: plain.rev })).status, 409);
     assert.deepEqual([(await board.get()).spec.text, (await board.get()).spec.rev], ["見出しのない仕様", plain.rev]);
-    assert.ok(session.sent.at(-1).prompt.includes("には「状態」と「承認」の行がないので、ファイルは書き換えない。"));
+    assert.equal((await board.get()).spec.status, "draft");
 });
 
 // ---------- Storage ----------
@@ -1690,7 +1786,7 @@ test("switching repositories cancels render waits and isolates in-flight async o
                 assert.match(JSON.parse(res.text).message, /消去/);
             }
             const fresh = await getBoard("inst-b");
-            assert.equal(fresh.spec.rev, 1);
+            assert.equal(fresh.spec.rev, 2);
             assert.equal(fresh.spec.status, "draft");
             assert.equal(fresh.questions[0].answer, null);
             assert.equal(session.calls, calls);
@@ -2641,9 +2737,10 @@ test("reopen and switch snapshots preserve delayed send outcomes and spec re-ver
             await canvas.onClose();
             const restored = (await readRepoABoard("move")).spec;
             assert.deepEqual([restored.path, restored.status, restored.syncedRev, restored.pendingApprovalId],
-                ["second.md", "draft", null, undefined]);
+                ["second.md", "draft", restored.rev, undefined]);
+            assert.ok(restored.rev > 1);
             const success = holdSend(session);
-            const retry = post(new URL(back.url), "/api/approve-spec", { rev: 1 });
+            const retry = post(new URL(back.url), "/api/approve-spec", { rev: restored.rev });
             await success.started;
             await canvas.open({ instanceId: "away", input: { root: repoB } });
             success.release();

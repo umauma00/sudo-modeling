@@ -265,6 +265,7 @@ function emptyBoard(boardId, title) {
         title: title || boardId,
         revision: 0,
         diagramSeq: 0,
+        specSeq: 0,
         stage: { current: "S", note: "" },
         diagrams: [],
         assumptions: [],
@@ -314,7 +315,13 @@ async function readBoard(boardId, title, file, fallback) {
     if (board.specRequest && board.specRequest.by !== "agent" && board.specRequest.sessionId !== PROCESS_SESSION_ID) {
         board.specRequest = null;
     }
+    board.specSeq = Math.max(Number(board.specSeq) || 0, Number(board.spec?.rev) || 0);
     board.diagramSeq = Math.max(Number(board.diagramSeq) || 0, ...board.diagrams.map((d) => Number(d.rev) || 0));
+    // Older boards could confirm empty specs or specs without both header lines.
+    if (board.spec && validateSpecText(board.spec.text)) {
+        Object.assign(board.spec, { status: "draft", syncedRev: null, approvedAt: null, approvedBy: null });
+        delete board.spec.pendingApprovalId;
+    }
     delete board.clearSeq; // Older saves used a counter to identify an in-flight send.
     for (const question of board.questions) {
         if (typeof question.sentKey !== "string") question.sentKey = question.unsent ? "" : answerKey(question.answer);
@@ -1003,7 +1010,7 @@ async function readSpecFile(path) {
         if (real !== realRoot && !real.startsWith(realRoot + sep)) return { file, error: "リポジトリの外を指すリンクです" };
         const info = await stat(real);
         if (!info.isFile()) return { file, error: "ファイルではありません" };
-        if (info.size > LIMITS.spec * 4) return { file, error: "大きすぎます" };
+        if (info.size > LIMITS.spec * 4) return { file, error: "大きすぎます", oversized: true };
         return { file, text: normalizeSpecText(await readFile(real, "utf8")) };
     } catch (error) {
         return { file, error: error.code === "ENOENT" ? "見つかりません" : error.message };
@@ -1019,6 +1026,28 @@ const SPEC_APPROVAL_LINE = /^- 承認: .*$/m;
 function specHead(text) {
     const cut = text.search(/^## /m);
     return cut === -1 ? [text, ""] : [text.slice(0, cut), text.slice(cut)];
+}
+
+function validateSpecText(text) {
+    if (!text.trim()) return "仕様の本文がありません。spec.path に仕様のファイルの場所を渡してください。";
+    if (text.length > LIMITS.spec) return `仕様の本文が長すぎます（${LIMITS.spec} 文字まで）。対象を分けてください。`;
+    const [head, rest] = specHead(text);
+    const lines = head.split("\n");
+    const statuses = lines.filter((line) => SPEC_STATUS_LINE.test(line));
+    const approvals = lines.filter((line) => SPEC_APPROVAL_LINE.test(line));
+    if (!statuses.length || !approvals.length) {
+        return "仕様の冒頭（最初の ## より前）に「- 状態: 下書き」と「- 承認: （未承認）」の行がありません。handoff.md のテンプレートどおりに入れてください。";
+    }
+    if (statuses.length > 1 || approvals.length > 1) return "仕様の冒頭の「状態」「承認」の行は、それぞれ 1 行だけにしてください。";
+    const body = rest || lines.filter((line) => !/^- (状態|承認|版|JIRA|もとのモデル): /.test(line)).join("\n");
+    if (!body.replace(/^#+ .*$/gm, "").trim()) return "仕様の本文がありません。";
+    return null;
+}
+
+function invalidateSync(board) {
+    if (board.spec?.syncedRev == null) return { changed: false };
+    board.spec = { ...board.spec, syncedRev: null };
+    return { changed: true, failed: true };
 }
 
 function stampHeader(text, statusLine, approvalLine) {
@@ -1050,17 +1079,20 @@ function firstDifference(a, b) {
 const BLANK_SPEC = { text: "", path: null, source: null, status: "draft", rev: 0, syncedRev: null, updatedAt: null, checkedAt: null, approvedAt: null, approvedBy: null };
 
 // Puts a new status (and the header lines that say it) on the spec as it stands.
-function withStatus(current, status, how) {
+function withStatus(board, current, status, how) {
+    const error = validateSpecText(current.text);
+    if (error) return { error };
     const { pendingApprovalId: _, ...base } = current;
     const stamped = status === "confirmed" ? confirmedHeader(base.text, how) : draftHeader(base.text);
-    const textChanged = stamped.text !== base.text;
+    if (stamped.text.length > LIMITS.spec) return { error: validateSpecText(stamped.text) };
     return {
         spec: {
             ...base,
             text: stamped.text,
             status,
-            rev: textChanged ? base.rev + 1 : base.rev,
-            updatedAt: textChanged ? now() : base.updatedAt,
+            rev: ++board.specSeq,
+            syncedRev: null,
+            updatedAt: now(),
             approvedAt: status === "confirmed" ? now() : null,
             approvedBy: status === "confirmed" ? (how.startsWith("sudoボード") ? "user" : "chat") : null,
         },
@@ -1100,7 +1132,6 @@ function applySpec(board, raw, warnings, prefetched = null) {
 
     // The text: given outright, or read from the file the path names.
     let given = null;
-    let unreadable = false;
     if (raw.text !== undefined) {
         given = { text: normalizeSpecText(raw.text), source: "text" };
     } else if (path && prefetched && prefetched.path === path) {
@@ -1108,24 +1139,19 @@ function applySpec(board, raw, warnings, prefetched = null) {
         if (read.error === undefined) {
             given = { text: read.text, source: "file" };
         } else {
-            unreadable = true;
             if (!rootKnown) warnings.push("ボードは、どのリポジトリで動いているかが分かっていません。open の入力に root（リポジトリのルートの絶対パス）を渡して、ボードを開き直してください。");
             warnings.push(`仕様のファイルを読めませんでした（${read.file}: ${read.error}）。ファイルを保存してから spec: { path } を送り直してください。ボードがファイルを読めない環境では、spec.text に本文を入れて送れます（その場合、ボードはファイルと照合できません）。`);
-            // Do not point the board at a file it could not show.
-            if (raw.path !== undefined) path = board.spec?.path ?? null;
+            if (raw.status === "confirmed") warnings.push("仕様のファイルを読めないので、確定にはしていません。ボードがファイルを読めない環境では、本文（spec.text）も一緒に送ってください。");
+            return invalidateSync(board);
         }
     }
 
-    // From here on nothing waits, so the spec cannot change under us.
     const current = board.spec || BLANK_SPEC;
     const text = given ? given.text : current.text;
-    if (!text) {
-        if (!unreadable) warnings.push("仕様の本文がありません。spec.path に仕様のファイルの場所を渡してください。");
-        return { changed: false };
-    }
-    if (text.length > LIMITS.spec) {
-        warnings.push(`仕様の本文が長すぎます（${LIMITS.spec} 文字まで）。ボードの仕様は更新していません。対象を分けてください。`);
-        return { changed: false };
+    const error = validateSpecText(text);
+    if (error) {
+        warnings.push(error);
+        if (!text || text.length > LIMITS.spec) return invalidateSync(board);
     }
     if (raw.status !== undefined && !SPEC_STATUS.includes(raw.status)) warnings.push(`spec.status は ${SPEC_STATUS.join(" / ")} のいずれかです。`);
 
@@ -1133,36 +1159,30 @@ function applySpec(board, raw, warnings, prefetched = null) {
     let headerLines = null;
     // A file that differs from the board only in its "状態" and "承認" lines is one where
     // those two lines have not been written yet: the wording is the same, nothing to re-read.
-    const headerOnly = Boolean(given) && Boolean(current.text) && text !== current.text && draftHeader(text).text === draftHeader(current.text).text;
-    const incoming = headerOnly ? current.text : text;
-    if (incoming !== current.text) {
+    const headerOnly = !error && path === current.path && current.status === "confirmed" && text !== current.text && draftHeader(text).text === draftHeader(current.text).text;
+    if (path !== current.path || (!headerOnly && text !== current.text)) {
         // New wording is a draft until a person has read it and said so.
-        if (current.status === "confirmed") {
+        if (current.status === "confirmed" && path !== current.path) {
+            warnings.push("仕様の保存先が変わったので、下書きに戻しています。");
+        } else if (current.status === "confirmed") {
             const diff = firstDifference(current.text, text);
             warnings.push(
                 `${given.source === "file" ? "仕様のファイルの本文が、確定した本文と違っていました" : "確定した仕様の本文が変わりました"}。下書きに戻しています（最初の違いは ${diff.line} 行目。確定した本文:「${diff.was}」／いまの本文:「${diff.is}」）。意図した変更でなければファイルを元に戻し、意図した変更なら人に読み直してもらってください。`,
             );
         }
-        next = { ...next, text, status: "draft", rev: current.rev + 1, updatedAt: now(), approvedAt: null, approvedBy: null };
+        next = { ...next, text, status: "draft", rev: ++board.specSeq, syncedRev: null, updatedAt: now(), approvedAt: null, approvedBy: null };
         delete next.pendingApprovalId;
         if (raw.status === "confirmed") {
-            warnings.push(`本文が変わったので、確定にはしていません。人が新しい本文（rev ${next.rev}）を読み、確定と明言してから、spec: { status: "confirmed", rev: ${next.rev} } を送ってください。`);
+            warnings.push(`${text !== current.text ? "本文" : "保存先"}が変わったので、確定にはしていません。人が新しい本文（rev ${next.rev}）を読み、確定と明言してから、spec: { status: "confirmed", rev: ${next.rev} } を送ってください。`);
         }
-        const [head] = specHead(text);
-        if (!SPEC_STATUS_LINE.test(head) || !SPEC_APPROVAL_LINE.test(head)) {
-            warnings.push("仕様の冒頭（最初の ## より前）に「- 状態: 下書き」と「- 承認: （未承認）」の行がありません。handoff.md のテンプレートどおりに入れてください。確定のとき、ボードはこの 2 行を書き換えます。");
-        }
-    } else if (raw.status === "confirmed" && current.status !== "confirmed") {
-        if (unreadable) {
-            // What is confirmed is the file; a file that cannot be read cannot be confirmed.
-            warnings.push("仕様のファイルを読めないので、確定にはしていません。ボードがファイルを読めない環境では、本文（spec.text）も一緒に送ってください。");
-        } else if (raw.rev !== current.rev) {
+    } else if (!error && SPEC_STATUS.includes(raw.status) && raw.status !== current.status) {
+        if (raw.status === "confirmed" && raw.rev !== current.rev) {
             warnings.push(`確定にはしていません。人が読んだ版を spec.rev で指定してください（いまの rev は ${current.rev}）。`);
         } else {
-            ({ spec: next, headerLines } = withStatus(next, "confirmed", "チャットで確定"));
+            const result = withStatus(board, next, raw.status, "チャットで確定");
+            if (result.error) warnings.push(result.error);
+            else ({ spec: next, headerLines } = result);
         }
-    } else if (raw.status === "draft" && current.status === "confirmed") {
-        ({ spec: next, headerLines } = withStatus(next, "draft"));
     }
     if (given) {
         next.source = given.source;
@@ -1170,7 +1190,7 @@ function applySpec(board, raw, warnings, prefetched = null) {
             // In step with the file only when the board's text is the file's text, character
             // for character. After a status change the board is ahead until the file follows.
             next.checkedAt = now();
-            next.syncedRev = next.text === given.text ? next.rev : null;
+            next.syncedRev = !error && next.text === given.text ? next.rev : null;
             if (headerOnly && next.text !== given.text && !headerLines?.length) {
                 const [head] = specHead(next.text);
                 const lines = [head.match(SPEC_STATUS_LINE)?.[0], head.match(SPEC_APPROVAL_LINE)?.[0]].filter(Boolean);
@@ -1835,11 +1855,7 @@ function buildApprovalPrompt(board, open, waiting, headerLines) {
             `ユーザーが答えたのに、まだモデルに反映していないもの（「違う」とされた仮定、閉じていない回答済みの質問）が ${waiting} 件あります。そのすべてが仕様に反映されていることを確かめる。反映されていないものがあれば、何も書き換えず、update_board で spec: { status: "draft" } を送り、ユーザーに伝えて止まる。`,
         );
     }
-    if (headerLines.length) {
-        steps.push([`${file}の冒頭にある次の行を、このとおりに書き換える。ほかの行は変えない（ボードの本文は、同じ行だけを書き換えてある）。`, ...headerLines.map((line) => `   ${line}`)].join("\n"));
-    } else {
-        steps.push(`${file}には「状態」と「承認」の行がないので、ファイルは書き換えない。`);
-    }
+    steps.push([`${file}の冒頭にある次の行を、このとおりに書き換える。ほかの行は変えない（ボードの本文は、同じ行だけを書き換えてある）。`, ...headerLines.map((line) => `   ${line}`)].join("\n"));
     steps.push(
         `update_board で spec: { path: "${path || "<仕様のファイルの相対パス>"}" } を送る（text は送らない）。ボードがファイルを読み直し、ユーザーが確定した本文と照合する。結果の spec.status が confirmed で spec.inSync が true なら、一致している。draft に戻ったら、ファイルが確定した本文と違う。warnings にある違いをユーザーに伝えて止まる。`,
         "decisions.md に、仕様を確定したことを追記する（confidence: confirmed）。",
@@ -1859,13 +1875,13 @@ function approveSpec(board, rev) {
     const sendKey = boardFile(storage, board.boardId);
     if (!session) return { ok: false, message: "Copilot セッションの準備ができていません。少し待ってからもう一度押してください。" };
     if (!board.spec) return { ok: false, status: 404, message: "仕様がまだありません。" };
+    if (board.spec.rev !== rev) return { ok: false, message: "仕様が更新されています。読み直してから確定してください。" };
     if (board.spec.status === "confirmed") {
         if (board.spec.pendingApprovalId && sendingBoards.get(sendKey)?.approvalId === board.spec.pendingApprovalId) {
             return { ok: false, message: "送信中です。終わってから、もう一度押してください。" };
         }
         return { ok: true, already: true };
     }
-    if (board.spec.rev !== rev) return { ok: false, message: "仕様が更新されています。読み直してから確定してください。" };
     if (sendingBoards.has(sendKey)) return { ok: false, message: "送信中です。終わってから、もう一度押してください。" };
     const pending = pendingUserInput(board);
     if (pendingTotal(pending) > 0) {
@@ -1881,11 +1897,18 @@ function approveSpec(board, rev) {
         if (boards.get(board.boardId) !== board || board.spec !== shown) return { ok: false, message: "仕様が更新されています。読み直してから確定してください。" };
         if (sendingBoards.has(sendKey)) return { ok: false, message: "送信中です。終わってから、もう一度押してください。" };
         // A board that has been showing the file must still be able to see it.
-        if (read.error !== undefined && shown.source === "file") {
+        if (read.error !== undefined && (shown.source === "file" || read.oversized)) {
+            if (invalidateSync(board).changed) touch(board);
             return { ok: false, message: `仕様のファイル（${shown.path}）を読めませんでした（${read.error}）。ファイルがあるかを確かめてから、もう一度押してください。` };
         }
+        const error = validateSpecText(read.text ?? shown.text);
+        if (error) {
+            if (invalidateSync(board).changed) touch(board);
+            return { ok: false, message: error };
+        }
         if (read.error === undefined && read.text !== shown.text) {
-            board.spec = { ...shown, text: read.text, source: "file", rev: shown.rev + 1, syncedRev: shown.rev + 1, updatedAt: now(), checkedAt: now() };
+            const rev = ++board.specSeq;
+            board.spec = { ...shown, text: read.text, source: "file", rev, syncedRev: rev, updatedAt: now(), checkedAt: now() };
             touch(board);
             return { ok: false, message: "仕様のファイルが、表示していた本文から変わっていました。いまのファイルの内容を表示し直したので、読み直してから確定してください。" };
         }
@@ -1896,7 +1919,8 @@ function approveSpec(board, rev) {
 function confirmSpec(board, shown) {
     const approvalId = randomBytes(8).toString("hex");
     const { open, waiting } = counts(board);
-    const { spec: confirmed, headerLines } = withStatus(shown, "confirmed", "sudoボードで確定");
+    const { spec: confirmed, headerLines, error } = withStatus(board, shown, "confirmed", "sudoボードで確定");
+    if (error) return { ok: false, message: error };
     confirmed.pendingApprovalId = approvalId;
     board.spec = confirmed;
     touch(board);
@@ -1915,7 +1939,7 @@ function confirmSpec(board, shown) {
         rollback(current) {
             const spec = current.spec;
             // applySpec carries this id across rechecks of the same wording,
-            // including a new path. A new draft or chat approval drops the id.
+            // at the same path. A new draft or chat approval drops the id.
             if (spec?.pendingApprovalId !== approvalId) return false;
             current.spec = spec === confirmed ? shown : {
                 ...shown, path: spec.path, source: spec.source, checkedAt: spec.checkedAt, syncedRev: null,
@@ -2019,7 +2043,7 @@ function updateBoard(ctx, board, checked) {
         if (input.specRequest === undefined && request) {
             // A spec the board could read and show answers the request for one. A path
             // it could not read does not: the request stays, and the agent sees why.
-            const answered = spec.changed && Boolean(board.spec);
+            const answered = spec.changed && !spec.failed && Boolean(board.spec);
             // The board's own "生成不可" was about the board as it was; once the agent
             // has changed it, the reasons may no longer hold.
             const stale = request.by === "board" && request.state === "unavailable" && result.changed;
@@ -2220,12 +2244,12 @@ const sudoBoard = createCanvas({
             description: "ボードを空にする（図・仮定・質問・決定・用語集・仕様をすべて消す）。ユーザーが明示的に頼んだときだけ使う。",
             inputSchema: { type: "object", properties: {}, additionalProperties: false },
             handler: (ctx) => withAction(ctx, (board) => {
-                const { boardId, title, revision, diagramSeq } = board;
+                const { boardId, title, revision, diagramSeq, specSeq } = board;
                 const file = boardFile(storage, boardId);
                 const send = sendingBoards.get(file);
                 if (send) send.cancelled = true;
                 seenRequests.delete(file);
-                const fresh = { ...emptyBoard(boardId, title), revision, diagramSeq };
+                const fresh = { ...emptyBoard(boardId, title), revision, diagramSeq, specSeq };
                 boards.set(boardId, fresh);
                 touch(fresh);
                 setStatus(boardId, { state: "idle", message: "" });
