@@ -240,7 +240,7 @@ function under(x, depth = 1) {
 // 括弧とコードスパンはひとまとまりにし、その外側のコロンでだけ区切る。
 const LABEL_PART = /(?:[^:：。、（(「『【\[`]|（[^（）]*）|\([^()]*\)|`[^`]+`)/;
 const LIST_LABEL = new RegExp(`^(${LABEL_PART.source}{1,24})([:：])\\s+(.+)$`);
-const SECTION_LABEL = new RegExp(`^(${LABEL_PART.source}{1,40})([:：])\\s*(.*)$`);
+const SECTION_LABEL = new RegExp(`^(${LABEL_PART.source}{1,40})(：|:(?=\\s|$))\\s*(.*)$`);
 
 function splitLabel(text, pattern = SECTION_LABEL) {
   const m = text.match(pattern);
@@ -449,14 +449,26 @@ function renderStates(blocks, model, modelRel) {
   return `${figs}\n${genericBlocks(blocks)}`;
 }
 
-function isSystemStep(text) {
+function isSystemStep(text, actor) {
   // 条件節の途中にも読点が入る。句点を越えて別の文の主語は拾わない。
-  const subject = text.match(/^(?:[^。]+?(?:ば|たら|なら|(?:とき|場合|時|際)に?は?|あと[でに]?)[、,]\s*)?(?:この)?システム[がは]/);
+  const sentence = text.split("。", 1)[0];
+  const subject = sentence.match(/^(?:.+?(?:(?<!たとえ)ば|たら|なら|(?:とき|場合|時|際)に?は?|あと[でに]?)[、,]\s*)?(?:この)?システム[がは]/);
   if (!subject) return false;
-  const body = text.slice(subject[0].length);
-  // 「システムが出した予約から社員が選ぶ」など、主節の動作主が人の手順。
-  if (subject[0].endsWith("が") && /^(?:出した|表示した|提示した|送った)[^。]*(?:から|[をにで])[^、。がは]+[がは]/.test(body)) return false;
-  return !/表示され(?:てい)?(?:る|た)(?:こと|の)を(?:確認する|確かめる)/.test(body);
+  const body = sentence.slice(subject[0].length);
+  // 表示内容を確認するのは人。確認者が明記される場合もある。
+  if (/表示(?:され|し)(?:てい)?(?:る|た)(?:こと|の)を(?:[^、,。]+[がは])?(?:確認する|確かめる)/.test(body)) return false;
+
+  // 「システムが出した予約」などの後ろにある主節を見る。
+  // 「未読フラグが付く」のような無生物の主語だけでは人側に移さない。
+  if (subject[0].endsWith("が")) {
+    const modifier = body.match(/^(?:[^、,。]{1,12}[にで])?(?:出した|表示した|提示した|送った)/);
+    if (modifier) {
+      const rest = body.slice(modifier[0].length);
+      if (actor && (rest.includes(actor + "が") || rest.includes(actor + "は"))) return false;
+      if (/(?:を|[がは]\s*)(?:選ぶ|読む|確認する|確かめる)$/.test(rest)) return false;
+    }
+  }
+  return true;
 }
 
 function renderUseCases(blocks, model, modelRel) {
@@ -483,7 +495,7 @@ function renderUseCases(blocks, model, modelRel) {
   <div class="lane-head lane-actor">${esc(actor || "人")}</div><div class="lane-head lane-sys">システム</div>
   ${steps.map((s, i) => {
     const sp = parseLine(s.text);
-    const sys = isSystemStep(sp.text);
+    const sys = isSystemStep(sp.text, actor);
     const n = s.ordered ?? i + 1;
     return `<div class="step ${sys ? "step-sys" : "step-actor"} ${levelCls(sp.tag)}" role="listitem"${isOpenTag(sp.tag) ? " data-open" : ""}><span class="step-n">${n}</span><div class="step-body">${sp.id ? `<b class="rid"${idAttr(sp.id)}>${sp.id}</b> ` : ""}${inline(sp.text)}${codes(s)}${tagHtml(sp.tag, sp.asis, sp.from)}${s.children.length ? genericList(s.children, 1) : ""}</div></div>`;
   }).join("\n  ")}
@@ -1215,6 +1227,15 @@ const CLIENT_JS = String.raw`
 
 // ---------- 実行 ----------
 
+function isBundledMermaid(file) {
+  if (file === BUNDLED_MERMAID) return true;
+  // 大小文字だけが違う別ファイルを同梱版として扱わない。
+  if (file.toLowerCase() !== BUNDLED_MERMAID.toLowerCase() || !existsSync(BUNDLED_MERMAID)) return false;
+  const candidate = statSync(file, { bigint: true });
+  const bundled = statSync(BUNDLED_MERMAID, { bigint: true });
+  return candidate.dev === bundled.dev && candidate.ino === bundled.ino;
+}
+
 function inputFile(root, file) {
   const real = inside(root, file) && realpathSync(file);
   if (!real || !inside(realpathSync(root), real) || !statSync(real).isFile()) {
@@ -1266,21 +1287,25 @@ function main() {
     const file = path.resolve(inline);
     if (!existsSync(file)) {
       if (!opts.inline) {
-        console.error("古い: 埋め込み版の検証には同梱の Mermaid または --inline-mermaid=<path> が必要です。");
+        console.log("古い: 埋め込み版の検証には同梱の Mermaid または --inline-mermaid=<path> が必要です。");
         process.exit(1);
       }
       throw new Error(`Mermaid が見つかりません: ${file}`);
     }
-    const bundled = file === BUNDLED_MERMAID;
+    const bundled = isBundledMermaid(file);
     const real = bundled ? inputFile(path.resolve(HERE, "../../.."), file) : realpathSync(file);
     if (!statSync(real).isFile()) throw new Error(`Mermaid の通常ファイルを指定してください: ${file}`);
     inputs.add(real);
     const bytes = readFileSync(real);
     const external = !inside(root, file) || !inside(realpathSync(root), real);
-    // 同梱版は従来どおりチェックアウト時の改行変換を許容し、外部指定は元のバイト列で照合する。
-    mermaidInline = bytes.toString("utf8").replace(/\r\n?/g, "\n");
+    // 同梱・外部ともに、実際に埋め込む LF 正規化後の内容を照合する。
+    try {
+      mermaidInline = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes).replace(/\r\n?/g, "\n");
+    } catch {
+      throw new Error(`Mermaid が正しい UTF-8 ではありません: ${file}`);
+    }
     if (bundled || external) {
-      const sri = "sha384-" + createHash("sha384").update(bundled ? mermaidInline : bytes).digest("base64");
+      const sri = "sha384-" + createHash("sha384").update(mermaidInline).digest("base64");
       if (sri !== MERMAID_SRI) throw new Error(`${bundled ? "同梱" : "リポジトリ外"}の Mermaid が指定の版（SHA-384）と一致しません。`);
     }
     if (!mermaidInline.trim()) throw new Error("Mermaid のファイルが空です。");

@@ -208,6 +208,10 @@ test("条件節の直後のシステムは右、表示を確認する人の手�
     "チェックインが記録されたあと、システムはメールを送る。",
     "予約を解放した際、システムは通知する。",
     "20万円以上の時、システムは尋ねる。",
+    "社員が画面を開いたあと、システムが予約を表示する。",
+    "システムが送った通知に未読フラグが付く。",
+    "システムが表示した一覧に対象予約が表示される。",
+    "システムが出した候補から最初の予約が選ばれる。",
   ];
   const actor = [
     "予約が 2 件あるとき、システムが出した予約から社員が 1 件を選ぶ。",
@@ -217,6 +221,12 @@ test("条件節の直後のシステムは右、表示を確認する人の手�
     "社員が、システムは停止中と表示されることを確認する。",
     "システムは停止中と表示されることを確認する。",
     "社員はシステムが表示した予約を選ぶ。",
+    "社員が、画面を開いたあと、システムが出した予約を選ぶ。",
+    "たとえば、システムが停止中であることを社員が確認する。",
+    "システムが画面に出した予約から社員が選ぶ。",
+    "システムが提示した申請を社員が承認する。",
+    "システムは停止中と表示されていることを社員が確認する。",
+    "システムが停止中と表示していることを確認する。",
   ];
   const h = build(["## 7. ユースケース", "- UC1 予約（社員）", "  - 基本の流れ:",
     ...[...system, ...actor].map((s, i) => `    ${i + 1}. ${s}`)].join("\n"));
@@ -259,6 +269,17 @@ test("ルール直下のコードは本文と同じグリッドの第2列に置�
   const h = build("## 5. ルールと制約\n- R1 [confirmed] 定義\n  ```\n  規則のコード\n  ```");
   assert.match(h, /id="R1"><div class="row-body">.*<pre class="code">規則のコード<\/pre><\/div>/);
   assert.match(h, /ol\.rules \.row-body > pre\.code\s*\{\s*grid-column: 2;/);
+});
+
+test("9章では空白か行末の前の半角コロンだけで見出しを区切る", () => {
+  const h = build([
+    "## 9. 既存システムとの関係", "- 10:00 の定期実行", "  - 時刻",
+    "- https://example.com", "  - URL", "- 現状:", "  - 項目", "- 変更: 注記", "  - 項目",
+  ].join("\n"));
+  assert.ok(h.includes("10:00 の定期実行"));
+  assert.ok(h.includes("https://example.com"));
+  assert.ok(h.includes("<h3>現状</h3>"));
+  assert.ok(h.includes('<h3>変更</h3><p class="note">注記</p>'));
 });
 
 test("コードや括弧の中で箇条書きと9章の見出しを分割しない", () => {
@@ -330,12 +351,14 @@ function fixture(t, script = SCRIPT) {
   writeFileSync(spec, "# 試験\n- もとのモデル: ..foo\n## 2. 人と外部システム\n## 4. 概念\n## 7. ユースケース");
   const run = (...args) => {
     const log = path.join(tmp, "stderr");
+    const output = path.join(tmp, "stdout");
     const fd = openSync(log, "w");
+    const outFd = openSync(output, "w");
     try {
-      const result = spawnSync(process.execPath, [script, spec, ...args], { cwd: root, stdio: ["ignore", "ignore", fd] });
+      const result = spawnSync(process.execPath, [script, spec, ...args], { cwd: root, stdio: ["ignore", outFd, fd] });
       if (result.error) throw result.error;
-      return { status: result.status, stderr: readFileSync(log, "utf8") };
-    } finally { closeSync(fd); }
+      return { status: result.status, stdout: readFileSync(output, "utf8"), stderr: readFileSync(log, "utf8") };
+    } finally { closeSync(outFd); closeSync(fd); }
   };
   return { tmp, root, spec, out, run };
 }
@@ -393,19 +416,48 @@ test("スキル単体での埋め込み検証と外部 Mermaid の SHA-384 照�
     assert.doesNotMatch(missing.stderr, /ENOENT/);
   }
   const vendor = path.join(ROOT, "extensions/sudo-board/public/vendor/mermaid.tiny.js");
-  writeFileSync(file, readFileSync(vendor, "utf8").replace(/\r\n/g, "\n"));
+  const lf = readFileSync(vendor, "utf8").replace(/\r\n/g, "\n");
+  writeFileSync(file, lf);
   assert.equal(run(opt).status, 0);
   assert.equal(run("--check", opt).status, 0);
+  const original = readFileSync(out, "utf8");
+  writeFileSync(file, lf.replace(/\n/g, "\r\n"));
+  assert.equal(run("--check", opt).status, 0);
+  assert.equal(run(opt).status, 0);
+  assert.ok(readFileSync(out, "utf8") === original);
   const auto = run("--check");
   assert.equal(auto.status, 1);
-  assert.match(auto.stderr, /埋め込み版.*同梱.*--inline-mermaid=<path>/);
-  assert.doesNotMatch(auto.stderr, /ENOENT/);
-  const original = readFileSync(out, "utf8");
+  assert.match(auto.stdout, /埋め込み版.*同梱.*--inline-mermaid=<path>/);
+  assert.equal(auto.stderr, "");
   appendFileSync(file, "// 変更");
   const mismatch = run(opt);
   assert.equal(mismatch.status, 2);
   assert.match(mismatch.stderr, /SHA-384.*一致しません/);
+  writeFileSync(file, Buffer.from([0xff]));
+  const invalid = run(opt);
+  assert.equal(invalid.status, 2);
+  assert.match(invalid.stderr, /UTF-8/);
   assert.ok(readFileSync(out, "utf8") === original);
+});
+
+test("同梱版は同じリポジトリ内でパスの大小文字が違っても照合する", (t) => {
+  const script = "skills/sudo-modeling/scripts/spec-html.mjs";
+  const { root, run } = fixture(t, script);
+  cpSync(SCRIPT, path.join(root, script));
+  const vendor = "extensions/sudo-board/public/vendor/mermaid.tiny.js";
+  const file = path.join(root, vendor);
+  const alias = path.join(path.dirname(file), "MERMAID.TINY.JS");
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, readFileSync(path.join(ROOT, vendor), "utf8").replace(/\r?\n/g, "\r\n"));
+  // 大小文字を区別する環境でも同じファイルを指す別名で試す。
+  if (!existsSync(alias)) linkSync(file, alias);
+  const opt = "--inline-mermaid=" + alias;
+  assert.equal(run(opt).status, 0);
+  assert.equal(run("--check").status, 0);
+  appendFileSync(file, "// 変更");
+  const mismatch = run(opt);
+  assert.equal(mismatch.status, 2);
+  assert.match(mismatch.stderr, /同梱.*SHA-384/);
 });
 
 test("--check は CDN の URL、SRI、属性と埋め込みコードの改変を検出し、警告も出す", (t) => {
