@@ -265,6 +265,7 @@ function emptyBoard(boardId, title) {
         title: title || boardId,
         revision: 0,
         diagramSeq: 0,
+        itemSeq: 0,
         specSeq: 0,
         stage: { current: "S", note: "" },
         diagrams: [],
@@ -317,6 +318,13 @@ async function readBoard(boardId, title, file, fallback) {
     }
     board.specSeq = Math.max(Number(board.specSeq) || 0, Number(board.spec?.rev) || 0);
     board.diagramSeq = Math.max(Number(board.diagramSeq) || 0, ...board.diagrams.map((d) => Number(d.rev) || 0));
+    // 旧形式にも版を割り当てる。削除・クリア後に同じ id が戻っても版は再利用しない。
+    const items = [...board.questions, ...board.assumptions, ...board.decisions];
+    const validRev = (n) => Number.isSafeInteger(n) && n > 0;
+    board.itemSeq = Math.max(validRev(board.itemSeq) ? board.itemSeq : 0, ...items.map((item) => validRev(item.rev) ? item.rev : 0));
+    for (const item of items) {
+        if (!validRev(item.rev)) item.rev = ++board.itemSeq;
+    }
     // Older boards could confirm empty specs or specs without both header lines.
     if (board.spec && validateSpecText(board.spec.text)) {
         Object.assign(board.spec, { status: "draft", syncedRev: null, approvedAt: null, approvedBy: null });
@@ -702,6 +710,10 @@ const STATUS_WORD = { ...VERDICT_LABEL, hypothesis: "判定の取り消し" };
 function applyUpdate(board, input) {
     const sending = sendingBoards.get(boardFile(storage, board.boardId))?.keys;
     const warnings = [];
+    const initialSeq = board.itemSeq;
+    // 版の省略は同じ確認の再送に限る。この呼び出しで採番された版は予測できても確認させない。
+    const cannotConfirm = (item, current, rev) =>
+        item.rev > initialSeq || (rev !== undefined ? rev !== item.rev : current !== "confirmed");
     const changedDiagrams = new Set();
     const askedQuestions = [];
     let changed = false;
@@ -783,21 +795,19 @@ function applyUpdate(board, input) {
         }
         const { item, created } = upsert(board.assumptions, id);
         const text = raw.text !== undefined ? cleanText(raw.text) || item.text : item.text;
-        const reworded = !created && text !== item.text;
+        const ref = raw.ref === undefined ? item.ref : cleanId(raw.ref) || null;
+        const revised = !created && (text !== item.text || (ref || null) !== (item.ref || null));
+        const field = text !== item.text ? "文面" : "参照先";
         item.text = text;
-        const previousRef = item.ref || null;
-        if (raw.ref !== undefined) item.ref = cleanId(raw.ref) || null;
-        if (reworded || previousRef !== (item.ref || null)) sending?.assumptions.delete(id);
+        if (raw.ref !== undefined) item.ref = ref;
         if (raw.note !== undefined) item.note = cleanText(raw.note, 400);
-        if (created) {
-            item.status = "hypothesis";
-            item.statusBy = "agent";
-            item.comment = "";
-        } else if (reworded && item.status !== "hypothesis") {
-            // A verdict belongs to the sentence the person read, not to its replacement.
-            warnings.push(`仮定 "${id}" の文面が変わったので、付いていた判定（${VERDICT_LABEL[item.status]}）を外し、仮説に戻しました。別の内容を確かめたいときは、新しい id で出してください。`);
-            // The person is told on the board too, or a verdict would just vanish.
-            item.notice = `文面が変わったので、前の判定（${VERDICT_LABEL[item.status]}）を外しました。`;
+        if (created || revised) {
+            item.rev = ++board.itemSeq;
+            if (revised) sending?.assumptions.delete(id);
+            if (revised && item.status !== "hypothesis") {
+                warnings.push(`仮定 "${id}" の${field}が変わったので、付いていた判定（${VERDICT_LABEL[item.status]}）を外し、仮説に戻しました。別の内容を確かめたいときは、新しい id で出してください。`);
+                item.notice = `${field}が変わったので、前の判定（${VERDICT_LABEL[item.status]}）を外しました。`;
+            }
             item.status = "hypothesis";
             item.statusBy = "agent";
             item.comment = "";
@@ -811,6 +821,8 @@ function applyUpdate(board, input) {
                 // The person has said something the agent has not heard yet. Never overwrite it
                 // unseen: refuse, and pass on what the person said.
                 warnings.push(`仮定 "${id}" には、ユーザーがボードで付けた、まだ送られていない判定（${STATUS_WORD[item.status]}${item.comment ? `: 「${item.comment}」` : ""}）があります。status は変えていません。この判定を踏まえ、必要ならユーザーに確かめてください。受け取ったことを伝えるには、同じ判定（"${item.status}"）を送ります。`);
+            } else if (!created && (revised || (status === "confirmed" && cannotConfirm(item, item.status, raw.rev)))) {
+                warnings.push(`仮定 "${id}" の判定は変更していません。get_board で内容を確かめ、現在の rev を指定して別に更新してください。`);
             } else {
                 named = true;
                 if (status !== item.status) {
@@ -822,7 +834,7 @@ function applyUpdate(board, input) {
             }
         }
         // A verdict the agent set or named is one the agent knows; it is not waiting to be sent.
-        if (created || reworded || named) item.sentKey = verdictKey(item);
+        if (created || revised || named) item.sentKey = verdictKey(item);
         markAssumption(item);
         changed = true;
     }
@@ -857,7 +869,8 @@ function applyUpdate(board, input) {
         const allowedBefore = item.allowOther;
         if (raw.allowOther !== undefined) item.allowOther = raw.allowOther !== false;
         // The index the agent recommended, in the list it sent; moved below if a choice is dropped.
-        let wanted = raw.recommended !== undefined ? raw.recommended : undefined;
+        let wanted = raw.recommended;
+        if (wanted === undefined && !Array.isArray(raw.options)) wanted = item.recommended;
         // Choices as sent, or the stored ones when the free-text field has just been turned on.
         const sent = Array.isArray(raw.options)
             ? raw.options.map((option) => cleanText(option, 200))
@@ -886,7 +899,11 @@ function applyUpdate(board, input) {
                 if (!created) reasked = true;
             }
         }
-        if (reasked || previousRef !== (item.ref || null)) sending?.questions.delete(id);
+        if (!created && previousRef !== (item.ref || null)) reasked = true;
+        if (reasked) {
+            delete item.shownKey;
+            item.sentKey = "";
+        }
         // A closed question asked anew under its id is a new question: show it again, instead of
         // filing it with the answered ones where nobody looks. Its old answer was taken in already.
         const wasClosed = item.closed;
@@ -894,13 +911,12 @@ function applyUpdate(board, input) {
         if (reasked && item.answer) {
             if (!wasClosed) {
                 // An answer belongs to the question and the choices the person saw.
-                warnings.push(`質問 "${id}" の文面か選択肢が変わったので、付いていた回答を外しました。別のことを聞きたいときは、新しい id で出してください。`);
+                warnings.push(`質問 "${id}" の${previousRef !== (item.ref || null) ? "参照先" : "文面か選択肢"}が変わったので、付いていた回答を外しました。別のことを聞きたいときは、新しい id で出してください。`);
                 item.notice = "質問が変わったので、前の回答を外しました。";
             } else {
                 item.notice = "";
             }
             item.answer = null;
-            item.sentKey = "";
         }
         if (raw.recommended !== undefined || reasked) {
             if (wanted === undefined) wanted = item.recommended;
@@ -921,6 +937,17 @@ function applyUpdate(board, input) {
                 if (item.closed) item.sentKey = answerKey(item.answer);
             }
         }
+        if (created || reasked || wasClosed !== item.closed || allowedBefore !== item.allowOther) {
+            const previousRev = item.rev;
+            item.rev = ++board.itemSeq;
+            // 自由記述欄だけの切替なら、送信中の同じ選択回答は引き続き有効。
+            const entry = sending?.questions.get(id);
+            if (!reasked && wasClosed === item.closed && entry && entry.rev === previousRev && !item.answer?.other && entry.key === answerKey(item.answer)) {
+                entry.rev = item.rev;
+            } else {
+                sending?.questions.delete(id);
+            }
+        }
         markQuestion(item);
         changed = true;
     }
@@ -938,10 +965,26 @@ function applyUpdate(board, input) {
             continue;
         }
         const { item, created } = upsert(board.decisions, id);
-        if (raw.text !== undefined) item.text = cleanText(raw.text) || item.text;
-        if (raw.ref !== undefined) item.ref = cleanId(raw.ref) || null;
-        if (raw.by !== undefined) item.by = cleanText(raw.by, 80);
-        if (raw.confidence !== undefined || created) item.confidence = oneOf(raw.confidence, CONFIDENCE, item.confidence || "hypothesis");
+        const text = cleanText(raw.text) || item.text;
+        const ref = raw.ref === undefined ? item.ref : cleanId(raw.ref) || null;
+        const revised = !created && (text !== item.text || (ref || null) !== (item.ref || null));
+        item.text = text;
+        if (raw.ref !== undefined) item.ref = ref;
+        if (created || revised) item.rev = ++board.itemSeq;
+        if (revised) {
+            if (item.confidence === "confirmed" || item.by) {
+                item.confidence = "hypothesis";
+                delete item.by;
+                warnings.push(`決定 "${id}" の内容が変わったので、仮置きに戻しました。確認後に現在の rev を指定して更新してください。`);
+            } else if (raw.by !== undefined || (raw.confidence !== undefined && raw.confidence !== item.confidence)) {
+                warnings.push(`決定 "${id}" の確度と by は変更していません。get_board で内容を確かめ、現在の rev を指定して別に更新してください。`);
+            }
+        } else if (!created && raw.confidence === "confirmed" && cannotConfirm(item, item.confidence, raw.rev)) {
+            warnings.push(`決定 "${id}" の確度は変更していません。get_board で内容を確かめ、現在の rev を指定してください。`);
+        } else {
+            if (raw.by !== undefined) item.by = cleanText(raw.by, 80);
+            if (raw.confidence !== undefined || created) item.confidence = oneOf(raw.confidence, CONFIDENCE, item.confidence || "hypothesis");
+        }
         if (created) item.at = now();
         changed = true;
     }
@@ -1310,6 +1353,7 @@ const MIME = {
 
 const STATIC_FILES = new Map([
     ["/app.js", join(PUBLIC_DIR, "app.js")],
+    ["/inputs.js", join(PUBLIC_DIR, "inputs.js")],
     ["/style.css", join(PUBLIC_DIR, "style.css")],
     ["/vendor/mermaid.tiny.js", join(PUBLIC_DIR, "vendor", "mermaid.tiny.js")],
 ]);
@@ -1536,6 +1580,7 @@ async function serveBoard(req, res, url, board, body) {
     if (req.method === "POST" && url.pathname === "/api/answer") {
         const question = board.questions.find((q) => q.id === cleanId(body.questionId));
         if (!question) return sendJson(res, 404, { ok: false, message: "質問が見つかりません。ボードが更新された可能性があります。" });
+        if (question.closed || body.rev !== question.rev) return sendJson(res, 409, { ok: false, message: "質問が変更されたか、閉じられました。最新の質問を確認してください。" });
         const choice = Number.isInteger(body.choice) && body.choice >= 0 && body.choice < question.options.length ? body.choice : null;
         const other = question.allowOther === false ? "" : cleanText(body.other, LIMITS.answer);
         question.answer = choice === null && !other ? null : { choice, other, at: now() };
@@ -1548,6 +1593,7 @@ async function serveBoard(req, res, url, board, body) {
     if (req.method === "POST" && url.pathname === "/api/assumption") {
         const assumption = board.assumptions.find((a) => a.id === cleanId(body.id));
         if (!assumption) return sendJson(res, 404, { ok: false, message: "仮定が見つかりません。ボードが更新された可能性があります。" });
+        if (body.rev !== assumption.rev) return sendJson(res, 409, { ok: false, message: "仮定が変わりました。最新の内容を確認してください。" });
         const status = oneOf(body.status, ASSUMPTION_STATUS, assumption.status);
         // A reason belongs to "違う" only; it does not ride along to another verdict.
         const comment = status === "rejected" ? cleanText(body.comment ?? assumption.comment, LIMITS.answer) : "";
@@ -1661,7 +1707,7 @@ function buildPrompt(board, pending, comment, context) {
         "sudo-modeling スキルの手順で続けてください。",
         `1. 回答を決定として記録する（update_board の decisions）。確度は答え方で決める。言い切った回答は confirmed、「たぶん」「とりあえず」のような留保つきは hypothesis、「分からない」は unverified。by には、回答した人の名前が分かるときだけ名前を書き、分からなければ「ボードの回答」と書く。${pending.diagrams.length ? "「この図で合っている」とされた図は、「（図のタイトル）の図は、人が見て合っていると確かめた」という confirmed の決定にし、ref にその図の id を付ける。取り消されたときは、その決定を hypothesis に戻す。" : ""}`,
         "2. 影響する図・仮定・用語を更新し、回答済みの質問は closed: true にする。「違う」とされた仮定は、正しい内容が分かれば決定に残して remove する。分からなければ新しい質問にして、仮定は remove する。",
-        "3. 次の分かれ目（違っていたら作る範囲・データの形・業務のルールが変わるもの）だけを、図を指す選択式の質問にして、update_board の questions でボードに出す（0〜3 問。なければ出さない）。チャットにだけ書かない。新しい質問には、まだ使っていない id を付ける。選択肢に「その他」「どれでもない」は入れない（ボードに自由記述欄がある）。質問がないときは、stage.note に次に何をするかを書く。新しく描いた図には、描くために置いた仮定（暫定値を含む）を必ず ref で付ける。細部は質問にせず、暫定値の一覧にする。前の暫定値の一覧で直されなかったものは、canvas.md の「ボードから回答が届いたとき」の 5 のとおり、その仮定に status: \"confirmed\" を送る。",
+        "3. 次の分かれ目（違っていたら作る範囲・データの形・業務のルールが変わるもの）だけを、図を指す選択式の質問にして、update_board の questions でボードに出す（0〜3 問。なければ出さない）。チャットにだけ書かない。新しい質問には、まだ使っていない id を付ける。選択肢に「その他」「どれでもない」は入れない（ボードに自由記述欄がある）。質問がないときは、stage.note に次に何をするかを書く。新しく描いた図には、描くために置いた仮定（暫定値を含む）を必ず ref で付ける。細部は質問にせず、暫定値の一覧にする。前の暫定値の一覧で直されなかったものは、canvas.md の「ボードから回答が届いたとき」の 5 のとおり、get_board でその仮定を確認し、必ず現在の rev と一緒に status: \"confirmed\" を送る。",
         "1〜3 は 1 回の update_board でまとめて送る。",
         "4. docs/model 配下のファイルも同じ内容に更新する。",
         "チャットには、変わった点と次に見てほしい箇所だけを短く書いてください。質問の全文はチャットに繰り返さないでください。",
@@ -1755,34 +1801,30 @@ async function sendToAgent(board, send) {
     });
 }
 
-// Only keep identities for the duration of this send. Removing an item also
-// drops its entry here, so reusing even an identical question cannot revive it.
-const questionIdentity = (q) => JSON.stringify([q.text, q.ref || null, q.options]);
-const assumptionIdentity = (a) => JSON.stringify([a.text, a.ref || null]);
-
+// 送信開始時の版と送信済みの値がどちらも一致する場合だけ反映する。
 function sendWithAnswers(board, send) {
-    const capture = (items, identity, key, field = "sentKey") => new Map(items.filter((item) => item.unsent)
-        .map((item) => [item.id, { identity: identity(item), key: key(item), previous: item[field] }]));
+    const capture = (items, key, field = "sentKey") => new Map(items.filter((item) => item.unsent)
+        .map((item) => [item.id, { rev: item.rev, key: key(item), previous: item[field] }]));
     const keys = {
-        questions: capture(board.questions, questionIdentity, (q) => answerKey(q.answer)),
-        assumptions: capture(board.assumptions, assumptionIdentity, verdictKey),
-        diagrams: capture(board.diagrams, (d) => d.rev, checkKey, "checkSentKey"),
+        questions: capture(board.questions, (q) => answerKey(q.answer)),
+        assumptions: capture(board.assumptions, verdictKey),
+        diagrams: capture(board.diagrams, checkKey, "checkSentKey"),
     };
 
     function success(current) {
         let changed = false;
-        function apply(items, sent, identity, mark, field = "sentKey") {
+        function apply(items, sent, mark, field = "sentKey") {
             for (const item of items) {
                 const entry = sent.get(item.id);
-                if (!entry || item.closed || entry.identity !== identity(item) || entry.previous !== item[field]) continue;
+                if (!entry || item.closed || entry.rev !== item.rev || entry.previous !== item[field]) continue;
                 item[field] = entry.key;
                 mark(item);
                 changed = true;
             }
         }
-        apply(current.questions, keys.questions, questionIdentity, markQuestion);
-        apply(current.assumptions, keys.assumptions, assumptionIdentity, markAssumption);
-        apply(current.diagrams, keys.diagrams, (d) => d.rev, markDiagram, "checkSentKey");
+        apply(current.questions, keys.questions, markQuestion);
+        apply(current.assumptions, keys.assumptions, markAssumption);
+        apply(current.diagrams, keys.diagrams, markDiagram, "checkSentKey");
         if (send.idle && current.specRequest?.requestId === send.requestId) {
             current.specRequest = null;
             changed = true;
@@ -2166,6 +2208,7 @@ const sudoBoard = createCanvas({
                                 id: itemId,
                                 text: { type: "string", description: "仮定を 1 文で（例: 応募者は本システムにログインしない）。細部の暫定値は「暫定値: 」で始める。文面を変えると、付いていた判定は外れる。" },
                                 ref: diagramRef,
+                                rev: { type: "integer", description: "既存項目を confirmed にするときは get_board で確認した現在の rev が必要。内容の変更とは別に送る。" },
                                 status: { type: "string", enum: ASSUMPTION_STATUS, description: "通常は送らない（新規は hypothesis）。ユーザーがチャットで判定を伝えたときと、暫定値の一覧で直されなかったものを確定するときだけ指定する。ボードには「チャットで反映」と表示される。" },
                                 note: { type: "string", description: "そう仮定した理由や、違った場合の影響。" },
                             },
@@ -2198,6 +2241,7 @@ const sudoBoard = createCanvas({
                             properties: {
                                 id: itemId,
                                 text: { type: "string" },
+                                rev: { type: "integer", description: "既存項目を confirmed にするときは get_board で確認した現在の rev が必要。内容の変更とは別に送る。" },
                                 confidence: { type: "string", enum: CONFIDENCE },
                                 by: { type: "string", description: "誰が決めた・確認したか。分からなければ推測せず「ボードの回答」と書く。" },
                                 ref: diagramRef,
@@ -2258,12 +2302,12 @@ const sudoBoard = createCanvas({
             description: "ボードを空にする（図・仮定・質問・決定・用語集・仕様をすべて消す）。ユーザーが明示的に頼んだときだけ使う。",
             inputSchema: { type: "object", properties: {}, additionalProperties: false },
             handler: (ctx) => withAction(ctx, (board) => {
-                const { boardId, title, revision, diagramSeq, specSeq } = board;
+                const { boardId, title, revision, diagramSeq, itemSeq, specSeq } = board;
                 const file = boardFile(storage, boardId);
                 const send = sendingBoards.get(file);
                 if (send) send.cancelled = true;
                 seenRequests.delete(file);
-                const fresh = { ...emptyBoard(boardId, title), revision, diagramSeq, specSeq };
+                const fresh = { ...emptyBoard(boardId, title), revision, diagramSeq, itemSeq, specSeq };
                 boards.set(boardId, fresh);
                 touch(fresh);
                 setStatus(boardId, { state: "idle", message: "" });
