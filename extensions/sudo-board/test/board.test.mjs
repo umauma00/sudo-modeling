@@ -774,7 +774,76 @@ for (const [kind, content] of [["deleted", null], ["empty", " \n"], ["oversized"
         await writeProjectFile(path, confirmed.text);
         assert.equal((await board.update({ spec: { path } })).spec.inSync, true);
     });
+
+    test(`仕様ファイルが ${kind} でも確定を解除できる`, async () => {
+        const board = await openBoard("draft-" + kind.replaceAll(" ", "-"));
+        const path = "draft.md";
+        await writeProjectFile(path, SPEC);
+        await board.update({ spec: { path } });
+        const { spec } = await board.update({ spec: { status: "confirmed", rev: 1 } });
+        if (content === null) await rm(join(projectDir, path));
+        else await writeProjectFile(path, content);
+        const result = await board.update({ spec: { status: "draft" } });
+        assert.ok(result.warnings.length);
+        const draft = (await board.get()).spec;
+        assert.deepEqual([draft.status, draft.rev, draft.syncedRev, draft.text], ["draft", spec.rev + 1, null, SPEC]);
+    });
 }
+
+test("別パスや長すぎる本文の拒否で現在の仕様の同期を失わない", async () => {
+    const board = await openBoard("spec-other");
+    const path = "current.md";
+    await writeProjectFile(path, SPEC);
+    await board.update({ spec: { path } });
+    await board.update({ spec: { status: "confirmed", rev: 1 } });
+    await writeProjectFile(path, (await board.get()).spec.text);
+    assert.equal((await board.update({ spec: { path } })).spec.inSync, true);
+    const saved = (await board.get()).spec;
+    await writeProjectFile("blank.md", " ");
+    await writeProjectFile("large.md", "a".repeat(320001));
+    for (const spec of [{ path: "missing-other.md" }, { path: "blank.md" }, { path: "large.md" }, { text: "a".repeat(80001) }]) {
+        assert.ok((await board.update({ spec })).warnings.length);
+        assert.deepEqual((await board.get()).spec, saved);
+    }
+});
+
+test("spec.text の保存先がディレクトリならボードで確定できない", async () => {
+    const board = await openBoard("spec-directory");
+    const path = "directory.md";
+    await mkdir(join(projectDir, path));
+    const { spec } = await board.update({ spec: { text: SPEC, path } });
+    assert.equal((await board.post("/api/approve-spec", { rev: spec.rev })).status, 409);
+    assert.equal((await board.get()).spec.status, "draft");
+});
+
+test("確定の送信中に再読込できなければ送信失敗後も同期は戻らない", async () => {
+    const board = await openBoard("spec-rollback-sync");
+    const path = "rollback.md";
+    await writeProjectFile(path, SPEC);
+    const { spec } = await board.update({ spec: { path } });
+    assert.equal(spec.inSync, true);
+    const held = holdSend(session, "network error");
+    const approving = board.post("/api/approve-spec", { rev: spec.rev });
+    await held.started;
+    try {
+        await rm(join(projectDir, path));
+        assert.ok((await board.update({ spec: { path } })).warnings.length);
+    } finally {
+        held.release();
+    }
+    assert.equal((await approving).status, 409);
+    const draft = (await board.get()).spec;
+    assert.deepEqual([draft.status, draft.rev, draft.inSync, draft.syncedRev], ["draft", spec.rev, false, null]);
+});
+
+test("clear_board 後に同じ仕様を出しても旧 rev では確定できない", async () => {
+    const board = await openBoard("spec-clear");
+    const { spec } = await board.update({ spec: { text: SPEC } });
+    await board.clear();
+    const next = await board.update({ spec: { text: SPEC } });
+    assert.ok(next.spec.rev > spec.rev);
+    assert.equal((await board.post("/api/approve-spec", { rev: spec.rev })).status, 409);
+});
 
 for (const [kind, text] of [
     ["missing", "# 仕様\n\n## ルール\n本文"],
@@ -923,6 +992,8 @@ test("a spec path that links outside the repository is not read", async (t) => {
         const result = await board.update({ spec: { path: "docs/leak.md" } });
         assert.match(result.warnings.join("\n"), /リポジトリの外を指すリンクです/);
         assert.equal((await board.get()).spec, null);
+        const { spec } = await board.update({ spec: { text: SPEC, path: "docs/leak.md" } });
+        assert.equal((await board.post("/api/approve-spec", { rev: spec.rev })).status, 409);
     } finally {
         await rm(outside, { recursive: true, force: true });
     }
@@ -1254,10 +1325,21 @@ test("仕様を出す: a path the board cannot read does not answer the request;
     });
     assert.equal((await board.get()).specRequest, null, "the reasons were about the board as it was");
 
+    const path = ".github/specs/ABC-5/spec.md";
     await board.post("/api/request-spec", { jira: "ABC-5" });
-    const result = await board.update({ spec: { path: ".github/specs/ABC-5/spec.md" } });
+    const missing = await board.update({ spec: { path } });
+    assert.match(missing.warnings.join("\n"), /仕様のファイルを読めませんでした/);
+    assert.equal(missing.specRequest.state, "requested");
+
+    await writeProjectFile(path, SPEC);
+    assert.equal((await board.update({ spec: { path } })).spec.inSync, true);
+    await board.post("/api/request-spec", { jira: "ABC-5" });
+    assert.equal((await board.get()).specRequest.state, "requested");
+    await rm(join(projectDir, path));
+    const result = await board.update({ spec: { path } });
     assert.match(result.warnings.join("\n"), /仕様のファイルを読めませんでした/);
-    assert.equal(result.specRequest.state, "requested", "nothing was shown, so nothing was answered");
+    assert.equal(result.spec.inSync, false);
+    assert.equal(result.specRequest.state, "requested");
 });
 
 test("仕様を出す: a send that fails is undone; a second press while sending is refused", async () => {

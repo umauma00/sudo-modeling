@@ -1010,10 +1010,11 @@ async function readSpecFile(path) {
         if (real !== realRoot && !real.startsWith(realRoot + sep)) return { file, error: "リポジトリの外を指すリンクです" };
         const info = await stat(real);
         if (!info.isFile()) return { file, error: "ファイルではありません" };
-        if (info.size > LIMITS.spec * 4) return { file, error: "大きすぎます", oversized: true };
+        if (info.size > LIMITS.spec * 4) return { file, error: "大きすぎます" };
         return { file, text: normalizeSpecText(await readFile(real, "utf8")) };
     } catch (error) {
-        return { file, error: error.code === "ENOENT" ? "見つかりません" : error.message };
+        const notFound = error.code === "ENOENT";
+        return { file, notFound, error: notFound ? "見つかりません" : error.message };
     }
 }
 
@@ -1130,6 +1131,19 @@ function applySpec(board, raw, warnings, prefetched = null) {
         else path = cleaned;
     }
 
+    function rejectSpec() {
+        if (raw.text !== undefined || path !== board.spec?.path) return { changed: false };
+        if (raw.status === "draft" && board.spec.status === "confirmed") {
+            const result = withStatus(board, board.spec, "draft");
+            if (!result.error) {
+                board.spec = result.spec;
+                return { changed: true, headerLines: result.headerLines };
+            }
+            warnings.push(result.error);
+        }
+        return invalidateSync(board);
+    }
+
     // The text: given outright, or read from the file the path names.
     let given = null;
     if (raw.text !== undefined) {
@@ -1142,7 +1156,7 @@ function applySpec(board, raw, warnings, prefetched = null) {
             if (!rootKnown) warnings.push("ボードは、どのリポジトリで動いているかが分かっていません。open の入力に root（リポジトリのルートの絶対パス）を渡して、ボードを開き直してください。");
             warnings.push(`仕様のファイルを読めませんでした（${read.file}: ${read.error}）。ファイルを保存してから spec: { path } を送り直してください。ボードがファイルを読めない環境では、spec.text に本文を入れて送れます（その場合、ボードはファイルと照合できません）。`);
             if (raw.status === "confirmed") warnings.push("仕様のファイルを読めないので、確定にはしていません。ボードがファイルを読めない環境では、本文（spec.text）も一緒に送ってください。");
-            return invalidateSync(board);
+            return rejectSpec();
         }
     }
 
@@ -1151,7 +1165,7 @@ function applySpec(board, raw, warnings, prefetched = null) {
     const error = validateSpecText(text);
     if (error) {
         warnings.push(error);
-        if (!text || text.length > LIMITS.spec) return invalidateSync(board);
+        if (!text || text.length > LIMITS.spec) return rejectSpec();
     }
     if (raw.status !== undefined && !SPEC_STATUS.includes(raw.status)) warnings.push(`spec.status は ${SPEC_STATUS.join(" / ")} のいずれかです。`);
 
@@ -1897,7 +1911,7 @@ function approveSpec(board, rev) {
         if (boards.get(board.boardId) !== board || board.spec !== shown) return { ok: false, message: "仕様が更新されています。読み直してから確定してください。" };
         if (sendingBoards.has(sendKey)) return { ok: false, message: "送信中です。終わってから、もう一度押してください。" };
         // A board that has been showing the file must still be able to see it.
-        if (read.error !== undefined && (shown.source === "file" || read.oversized)) {
+        if (read.error !== undefined && (shown.source === "file" || !read.notFound)) {
             if (invalidateSync(board).changed) touch(board);
             return { ok: false, message: `仕様のファイル（${shown.path}）を読めませんでした（${read.error}）。ファイルがあるかを確かめてから、もう一度押してください。` };
         }
@@ -1941,7 +1955,7 @@ function confirmSpec(board, shown) {
             // applySpec carries this id across rechecks of the same wording,
             // at the same path. A new draft or chat approval drops the id.
             if (spec?.pendingApprovalId !== approvalId) return false;
-            current.spec = spec === confirmed ? shown : {
+            current.spec = {
                 ...shown, path: spec.path, source: spec.source, checkedAt: spec.checkedAt, syncedRev: null,
             };
             return true;
