@@ -155,7 +155,7 @@ ol.rules > li { border-bottom: 1px solid var(--line-2); }
 ol.rules .row { padding-top: .9rem; padding-bottom: .9rem; }
 ol.rules .row-body { display: grid; grid-template-columns: 3.4rem minmax(0, 1fr); }
 ol.rules .rid { margin: 0; font-size: 1rem; }
-.rule-text { grid-column: 2; }
+.rule-text, ol.rules .row-body > pre.code { grid-column: 2; }
 .cov { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; margin-top: .4rem; }
 .cov-k { font-size: .78rem; color: var(--ink-2); margin-right: .1rem; }
 .cov-k ~ .cov-k { margin-left: .9rem; }
@@ -279,7 +279,7 @@ body.only-open ul.list li:not(:has([data-open])), body.only-open ol.rules > li:n
 body.only-open .uc:not(:has([data-open])), body.only-open .ac:not([data-open]):not(:has([data-open])),
 body.only-open .step:not([data-open]):not(:has([data-open])), body.only-open .lane-head, body.only-open .flow::before,
 body.only-open .scope:not(:has([data-open])), body.only-open .open:not(:has([data-open])), body.only-open .sub:not(:has([data-open])),
-body.only-open .sec > .note, body.only-open .uc-pre, body.only-open .uc-fail:not(:has([data-open])), body.only-open .flow-title { display: none; }
+body.only-open .sec > .note, body.only-open .uc-pre:not(:has(+ ul.list.d1 [data-open])), body.only-open .uc-fail:not(:has([data-open])), body.only-open .flow-title { display: none; }
 body.only-open .flow { grid-template-columns: 1fr; }
 body.only-open .nav li:not([data-open-sec]) a { opacity: .4; pointer-events: none; }
 body.only-open .step { grid-column: 1; }
