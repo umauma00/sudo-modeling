@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -1193,6 +1193,390 @@ test("a personal or plugin copy finds the repository from root, else from the se
         assert.deepEqual(out.named, { root: await real(repoB), known: true }, "the root the agent names wins");
         assert.deepEqual(out.badRoot, { root: await real(repoC), known: true }, "a root that cannot be used falls back to the session");
         assert.deepEqual(out.reopen, { root: await real(repoB), known: true }, "a named root is not dropped by a later open without one");
+    } finally {
+        await rm(scratch, { recursive: true, force: true });
+    }
+});
+
+test("switching repositories isolates boards, tokens, SSE streams, and per-board state", async () => {
+    const scratch = await mkdtemp(join(tmpdir(), "sudo-board-isolation-"));
+    try {
+        const repoA = join(scratch, "repo-a");
+        const repoB = join(scratch, "repo-b");
+        const elsewhere = join(scratch, "elsewhere");
+        for (const dir of [join(repoA, ".git"), join(repoB, ".git"), elsewhere]) await mkdir(dir, { recursive: true });
+        const script = `
+            await import(${JSON.stringify(EXTENSION_URL)});
+            const canvas = globalThis.__sudoBoardTestSession.canvases[0];
+            const updateBoard = (instanceId, input) => canvas.actions.find((a) => a.name === "update_board").handler({ instanceId, input });
+            const post = (url, path, body) =>
+                fetch(url.origin + path + "?" + url.searchParams.toString(), {
+                    method: "POST",
+                    headers: { "content-type": "application/json" },
+                    body: JSON.stringify(body),
+                });
+            const openSse = async (url) => {
+                const control = new AbortController();
+                const res = await fetch(url.origin + "/events?" + url.searchParams.toString(), { signal: control.signal });
+                const reader = res.body.getReader();
+                const decoder = new TextDecoder();
+                const state = { text: "", done: false };
+                const readUntil = async (pattern, ms = 2000) => {
+                    let timer;
+                    const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve("timeout"), ms); });
+                    try {
+                        while (!pattern.test(state.text)) {
+                            const next = await Promise.race([reader.read(), timeout]);
+                            if (next === "timeout") return false;
+                            if (next.done) {
+                                state.done = true;
+                                return false;
+                            }
+                            state.text += decoder.decode(next.value, { stream: true });
+                        }
+                        return true;
+                    } finally {
+                        clearTimeout(timer);
+                    }
+                };
+                const waitClosed = async (ms = 500) => {
+                    let timer;
+                    const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve("timeout"), ms); });
+                    try {
+                        while (!state.done) {
+                            const next = await Promise.race([reader.read(), timeout]);
+                            if (next === "timeout") {
+                                control.abort();
+                                return false;
+                            }
+                            if (next.done) {
+                                state.done = true;
+                                return true;
+                            }
+                            state.text += decoder.decode(next.value, { stream: true });
+                        }
+                        return true;
+                    } finally {
+                        clearTimeout(timer);
+                    }
+                };
+                return { status: res.status, state, readUntil, waitClosed };
+            };
+
+            const repoA = ${JSON.stringify(repoA)};
+            const repoB = ${JSON.stringify(repoB)};
+            const out = {};
+
+            // 1. Open "demo" in Repo A, populate content, and verify same-repo reopen keeps token and SSE alive.
+            const openedA = await canvas.open({ instanceId: "inst-a", input: { boardId: "demo", title: "Repo A", root: repoA } });
+            const urlA = new URL(openedA.url);
+            await canvas.open({ instanceId: "inst-only-a", input: { boardId: "only-in-a", root: repoA } });
+            await updateBoard("inst-a", {
+                diagrams: [{ id: "S", kind: "S", mermaid: "flowchart TB\\n  a1 --> a2" }],
+                assumptions: [{ id: "A1", ref: "S", text: "A の仮定" }],
+                questions: [{ id: "Q1", ref: "S", text: "A の質問", options: ["A-1", "A-2"] }],
+            });
+            const sseA = await openSse(urlA);
+            out.sseAInitial = await sseA.readUntil(/Repo A/);
+            const reopenedA = await canvas.open({ instanceId: "inst-a-reopen", input: { boardId: "demo", root: repoA } });
+            out.sameRepoKeepsUrl = reopenedA.url === openedA.url;
+            out.sameRepoPostStatus = (await post(urlA, "/api/assumption", { id: "A1", status: "confirmed" })).status;
+            out.sameRepoSseReceived = await sseA.readUntil(/"status":"confirmed"/);
+            // Leave a non-idle status on Repo A's "demo" to verify statuses do not carry over.
+            out.submitAStatus = (await post(urlA, "/api/submit", {})).status;
+
+            // 2. Switch to Repo B with the same boardId ("demo") and put different content.
+            const openedB = await canvas.open({ instanceId: "inst-b", input: { boardId: "demo", title: "Repo B", root: repoB } });
+            const urlB = new URL(openedB.url);
+            out.tokenRotatedAB = urlB.searchParams.get("t") !== urlA.searchParams.get("t");
+            await updateBoard("inst-b", {
+                diagrams: [{ id: "S", kind: "S", mermaid: "flowchart TB\\n  b1 --> b2" }],
+                assumptions: [{ id: "A1", ref: "S", text: "B の仮定" }],
+                questions: [{ id: "Q1", ref: "S", text: "B の質問", options: ["B-1", "B-2"] }],
+            });
+
+            // The old SSE connection must disconnect and must not receive any Repo B event.
+            out.sseAClosed = await sseA.waitClosed();
+            out.sseASawB = /Repo B|B の仮定|b1 --> b2/.test(sseA.state.text);
+
+            // The old URL (Repo A) must be refused on every endpoint and must not affect Repo B.
+            const oldRoot = await fetch(urlA.href);
+            const oldBoard = await fetch(urlA.origin + "/api/board?" + urlA.searchParams.toString());
+            const oldBoardText = await oldBoard.text();
+            const oldEvents = await fetch(urlA.origin + "/events?" + urlA.searchParams.toString());
+            await oldEvents.body?.cancel();
+            const oldAnswer = await post(urlA, "/api/answer", { questionId: "Q1", choice: 0 });
+            const oldAssumption = await post(urlA, "/api/assumption", { id: "A1", status: "confirmed" });
+            const oldSubmit = await post(urlA, "/api/submit", { comment: "from A" });
+            out.oldAStatuses = {
+                root: oldRoot.status,
+                board: oldBoard.status,
+                events: oldEvents.status,
+                answer: oldAnswer.status,
+                assumption: oldAssumption.status,
+                submit: oldSubmit.status,
+            };
+            out.oldBoardLeakedB = /Repo B|B の仮定|b1 --> b2/.test(oldBoardText);
+
+            // The new URL (Repo B) returns B's untouched board and a clean idle status.
+            const newBoardRes = await fetch(urlB.origin + "/api/board?" + urlB.searchParams.toString());
+            const newBoardJson = await newBoardRes.json();
+            out.newBStatus = newBoardRes.status;
+            out.newBTitle = newBoardJson.board.title;
+            out.newBMermaid = newBoardJson.board.diagrams[0]?.mermaid;
+            out.newBAnswer = newBoardJson.board.questions[0]?.answer;
+            out.newBAssumption = newBoardJson.board.assumptions[0]?.status;
+            out.newBBoardStatus = newBoardJson.status.state;
+
+            // openedAt from Repo A ("only-in-a") must not carry over to Repo B.
+            const onlyInBUpdate = await updateBoard("only-in-a", {
+                questions: [{ id: "QB", text: "B で未オープン", options: ["はい", "いいえ"] }],
+            });
+            out.openedAtCleared = onlyInBUpdate.warnings.some((w) => w.includes("いまボードにつながっているパネルがありません"));
+
+            // 3. Reverse switch (B -> A): B's URL and SSE are invalidated, and A's saved board returns.
+            const sseB = await openSse(urlB);
+            out.sseBInitial = await sseB.readUntil(/Repo B/);
+            const openedA2 = await canvas.open({ instanceId: "inst-a2", input: { boardId: "demo", root: repoA } });
+            const urlA2 = new URL(openedA2.url);
+            await updateBoard("inst-a2", { stage: { current: "U", note: "A に戻った" } });
+            out.sseBClosed = await sseB.waitClosed();
+            out.sseBSawA = /Repo A|A に戻った/.test(sseB.state.text);
+            out.tokenRotatedBA =
+                urlA2.searchParams.get("t") !== urlB.searchParams.get("t") &&
+                urlA2.searchParams.get("t") !== urlA.searchParams.get("t");
+            out.oldBGetStatus = (await fetch(urlB.origin + "/api/board?" + urlB.searchParams.toString())).status;
+            out.oldBPostStatus = (await post(urlB, "/api/answer", { questionId: "Q1", choice: 1 })).status;
+            out.firstAGetStatus = (await fetch(urlA.origin + "/api/board?" + urlA.searchParams.toString())).status;
+            const backARes = await fetch(urlA2.origin + "/api/board?" + urlA2.searchParams.toString());
+            const backAJson = await backARes.json();
+            out.backAStatus = backARes.status;
+            out.backATitle = backAJson.board.title;
+            out.backAMermaid = backAJson.board.diagrams[0]?.mermaid;
+            out.backAAssumption = backAJson.board.assumptions[0]?.status;
+
+            await canvas.onClose();
+            console.log(JSON.stringify(out));
+            process.exit(0);
+        `;
+        const env = { ...process.env, SUDO_BOARD_DATA_DIR: join(scratch, "data"), SUDO_BOARD_PANEL_GRACE_MS: "60000" };
+        delete env.SUDO_BOARD_PROJECT_ROOT;
+        const { stdout } = await promisify(execFile)(process.execPath, ["--import", REGISTER_STUB_URL, "--input-type=module", "-e", script], { env, cwd: elsewhere });
+        const out = JSON.parse(stdout.trim().split("\n").at(-1));
+
+        assert.equal(out.sseAInitial, true);
+        assert.equal(out.sameRepoKeepsUrl, true, "reopening the same repository must not rotate the token");
+        assert.equal(out.sameRepoPostStatus, 200);
+        assert.equal(out.sameRepoSseReceived, true, "reopening the same repository must not drop existing SSE clients");
+        assert.equal(out.submitAStatus, 200);
+
+        assert.equal(out.tokenRotatedAB, true, "switching repositories rotates the token");
+        assert.equal(out.sseAClosed, true, "old SSE clients are disconnected on repository switch");
+        assert.equal(out.sseASawB, false, "old SSE clients never receive events from the new repository");
+        assert.deepEqual(out.oldAStatuses, { root: 403, board: 403, events: 403, answer: 403, assumption: 403, submit: 403 });
+        assert.equal(out.oldBoardLeakedB, false);
+
+        assert.equal(out.newBStatus, 200);
+        assert.equal(out.newBTitle, "Repo B");
+        assert.equal(out.newBMermaid, "flowchart TB\n  b1 --> b2");
+        assert.equal(out.newBAnswer, null, "refused POST from Repo A must not mutate Repo B");
+        assert.equal(out.newBAssumption, "hypothesis", "refused POST from Repo A must not mutate Repo B");
+        assert.equal(out.newBBoardStatus, "idle", "per-board status must not carry over across repositories");
+        assert.equal(out.openedAtCleared, true, "openedAt must not carry over across repositories");
+
+        assert.equal(out.sseBInitial, true);
+        assert.equal(out.sseBClosed, true, "switching back B -> A disconnects B's SSE clients");
+        assert.equal(out.sseBSawA, false, "B's SSE clients never receive events after switching back to A");
+        assert.equal(out.tokenRotatedBA, true, "switching back B -> A issues a fresh token");
+        assert.equal(out.oldBGetStatus, 403);
+        assert.equal(out.oldBPostStatus, 403);
+        assert.equal(out.firstAGetStatus, 403, "an invalidated token from an earlier visit to A stays invalid");
+        assert.equal(out.backAStatus, 200);
+        assert.equal(out.backATitle, "Repo A");
+        assert.equal(out.backAMermaid, "flowchart TB\n  a1 --> a2");
+        assert.equal(out.backAAssumption, "confirmed");
+    } finally {
+        await rm(scratch, { recursive: true, force: true });
+    }
+});
+
+test("switching repositories cancels render waits and isolates in-flight async operations and concurrent opens", async () => {
+    const scratch = await mkdtemp(join(tmpdir(), "sudo-board-isolation-async-"));
+    try {
+        const repoA = join(scratch, "repo-a");
+        const repoB = join(scratch, "repo-b");
+        const elsewhere = join(scratch, "elsewhere");
+        for (const dir of [join(repoA, ".git"), join(repoB, ".git"), elsewhere]) await mkdir(dir, { recursive: true });
+        const script = `
+            import { request } from "node:http";
+            import { readFile, readdir } from "node:fs/promises";
+            import { join } from "node:path";
+            await import(${JSON.stringify(EXTENSION_URL)});
+            const session = globalThis.__sudoBoardTestSession;
+            const canvas = session.canvases[0];
+            const getBoard = (instanceId) => canvas.actions.find((a) => a.name === "get_board").handler({ instanceId, input: {} });
+            const updateBoard = (instanceId, input) => canvas.actions.find((a) => a.name === "update_board").handler({ instanceId, input });
+            const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+            const post = (url, path, body) =>
+                fetch(url.origin + path + "?" + url.searchParams.toString(), {
+                    method: "POST",
+                    headers: { "content-type": "application/json" },
+                    body: JSON.stringify(body),
+                });
+
+            const repoA = ${JSON.stringify(repoA)};
+            const repoB = ${JSON.stringify(repoB)};
+            const dataDir = ${JSON.stringify(join(scratch, "data"))};
+            const out = {};
+
+            // 1. In-flight render waiter and slow HTTP POST body reading across A -> B switch.
+            const openedA = await canvas.open({ instanceId: "inst-a", input: { boardId: "demo", title: "Repo A", root: repoA } });
+            const urlA = new URL(openedA.url);
+            await updateBoard("inst-a", {
+                diagrams: [{ id: "S", kind: "S", mermaid: "flowchart TB\\n  a1 --> a2" }],
+                questions: [{ id: "Q1", ref: "S", text: "A の質問", options: ["A-1", "A-2"] }],
+            });
+            // Persist a second board on Repo A to exercise a cold load racing with a switch later.
+            await updateBoard("cold", { title: "Cold A", diagrams: [{ id: "S", kind: "S", mermaid: "flowchart TB\\n  c1 --> c2" }] });
+
+            const sseControl = new AbortController();
+            const sseRes = await fetch(urlA.origin + "/events?" + urlA.searchParams.toString(), { signal: sseControl.signal });
+            const sseReader = sseRes.body.getReader();
+            await sseReader.read();
+
+            const renderStart = Date.now();
+            const pendingRender = updateBoard("inst-a", {
+                diagrams: [{ id: "S2", kind: "S", mermaid: "flowchart TB\\n  r1 --> r2" }],
+            });
+            await sleep(30);
+
+            const postUrlA = new URL(urlA.origin + "/api/answer?" + urlA.searchParams.toString());
+            let resolveSlowStatus;
+            const slowStatusPromise = new Promise((resolve) => { resolveSlowStatus = resolve; });
+            const slowReq = request(
+                {
+                    host: postUrlA.hostname,
+                    port: postUrlA.port,
+                    path: postUrlA.pathname + postUrlA.search,
+                    method: "POST",
+                    headers: { "content-type": "application/json" },
+                },
+                (res) => {
+                    res.resume();
+                    res.on("end", () => resolveSlowStatus(res.statusCode));
+                },
+            );
+            slowReq.on("error", () => resolveSlowStatus(0));
+            slowReq.write('{"questionId":"Q1"');
+            await sleep(40);
+
+            const openedB = await canvas.open({ instanceId: "inst-b", input: { boardId: "demo", title: "Repo B", root: repoB } });
+            const urlB = new URL(openedB.url);
+            const renderResult = await pendingRender;
+            out.renderWaitMs = Date.now() - renderStart;
+            out.renderWaitOk = renderResult.ok;
+            out.renderWaitEntries = renderResult.render;
+
+            slowReq.end(',"choice":0}');
+            out.slowPostStatus = await slowStatusPromise;
+            sseReader.cancel().catch(() => {});
+            sseControl.abort();
+
+            await updateBoard("inst-b", {
+                diagrams: [{ id: "S", kind: "S", mermaid: "flowchart TB\\n  b1 --> b2" }],
+                questions: [{ id: "Q1", ref: "S", text: "B の質問", options: ["B-1", "B-2"] }],
+            });
+            const boardBAfterSlow = await (await fetch(urlB.origin + "/api/board?" + urlB.searchParams.toString())).json();
+            out.boardBAnswerAfterSlow = boardBAfterSlow.board.questions[0]?.answer;
+
+            // 2. In-flight submit (sendingBoards) across B -> A switch must not block A or overwrite A.
+            session.delayMs = 300;
+            const staleSubmitPromise = post(urlB, "/api/submit", { comment: "stale B" });
+            await sleep(40);
+            const openedA2 = await canvas.open({ instanceId: "inst-a2", input: { boardId: "demo", root: repoA } });
+            const urlA2 = new URL(openedA2.url);
+            const submitAPromise = post(urlA2, "/api/submit", { comment: "from A" });
+            const [staleSubmitRes, submitARes] = await Promise.all([staleSubmitPromise, submitAPromise]);
+            session.delayMs = 0;
+            out.staleSubmitStatus = staleSubmitRes.status;
+            out.submitAStatus = submitARes.status;
+            const boardAAfterSubmit = await (await fetch(urlA2.origin + "/api/board?" + urlA2.searchParams.toString())).json();
+            out.boardATitleAfterSubmit = boardAAfterSubmit.board.title;
+
+            // 3. A cold board read in flight on Repo A must not populate Repo B's cache.
+            const racingColdRead = getBoard("cold").catch(() => null);
+            const openedColdB = await canvas.open({ instanceId: "cold-b", input: { boardId: "cold", title: "Cold B", root: repoB } });
+            await racingColdRead;
+            const coldUrlB = new URL(openedColdB.url);
+            const coldBJson = await (await fetch(coldUrlB.origin + "/api/board?" + coldUrlB.searchParams.toString())).json();
+            out.coldBTitle = coldBJson.board.title;
+            out.coldBDiagrams = coldBJson.board.diagrams.length;
+
+            // 4. Concurrent opens: same-repo opens share one token; cross-repo opens invalidate the earlier URL.
+            const [same1, same2] = await Promise.all([
+                canvas.open({ instanceId: "same-1", input: { boardId: "conc", title: "Same A", root: repoA } }),
+                canvas.open({ instanceId: "same-2", input: { boardId: "conc", title: "Same A", root: repoA } }),
+            ]);
+            out.concurrentSameUrl = same1.url === same2.url;
+            const sameUrl = new URL(same1.url);
+            out.concurrentSameStatus = (await fetch(sameUrl.origin + "/api/board?" + sameUrl.searchParams.toString())).status;
+
+            const [crossB, crossA] = await Promise.all([
+                canvas.open({ instanceId: "cross-b", input: { boardId: "cross", title: "Cross B", root: repoB } }),
+                canvas.open({ instanceId: "cross-a", input: { boardId: "cross", title: "Cross A", root: repoA } }),
+            ]);
+            const crossUrlB = new URL(crossB.url);
+            const crossUrlA = new URL(crossA.url);
+            out.concurrentCrossDifferent = crossB.url !== crossA.url;
+            out.concurrentCrossFirstStatus = (await fetch(crossUrlB.origin + "/api/board?" + crossUrlB.searchParams.toString())).status;
+            const crossSecondRes = await fetch(crossUrlA.origin + "/api/board?" + crossUrlA.searchParams.toString());
+            const crossSecondJson = await crossSecondRes.json();
+            out.concurrentCrossSecondStatus = crossSecondRes.status;
+            out.concurrentCrossSecondTitle = crossSecondJson.board.title;
+
+            await canvas.onClose();
+            const dirs = await readdir(dataDir);
+            const diskTitles = {};
+            for (const name of dirs) {
+                if (name === "_unknown-repository") continue;
+                try {
+                    const project = JSON.parse(await readFile(join(dataDir, name, "project.json"), "utf8"));
+                    const demo = JSON.parse(await readFile(join(dataDir, name, "boards", "demo.json"), "utf8"));
+                    diskTitles[project.root] = demo.title;
+                } catch {}
+            }
+            out.diskTitles = diskTitles;
+
+            console.log(JSON.stringify(out));
+            process.exit(0);
+        `;
+        const env = { ...process.env, SUDO_BOARD_DATA_DIR: join(scratch, "data"), SUDO_BOARD_PANEL_GRACE_MS: "0" };
+        delete env.SUDO_BOARD_PROJECT_ROOT;
+        const { stdout } = await promisify(execFile)(process.execPath, ["--import", REGISTER_STUB_URL, "--input-type=module", "-e", script], { env, cwd: elsewhere });
+        const out = JSON.parse(stdout.trim().split("\n").at(-1));
+
+        assert.equal(out.renderWaitOk, true);
+        assert.ok(out.renderWaitMs < 2000, `render waiter should resolve immediately on switch, took ${out.renderWaitMs}ms`);
+        assert.deepEqual(out.renderWaitEntries, [{ id: "S2", ok: null, error: null, fit: null }]);
+        assert.equal(out.slowPostStatus, 403, "an in-flight POST whose body completes after switch must be refused");
+        assert.equal(out.boardBAnswerAfterSlow, null, "stale in-flight POST must not affect Repo B");
+
+        assert.equal(out.staleSubmitStatus, 403, "a submit in flight across a repository switch must be refused");
+        assert.equal(out.submitAStatus, 200, "sendingBoards from the old repository must not block the new one");
+        assert.equal(out.boardATitleAfterSubmit, "Repo A");
+
+        assert.equal(out.coldBTitle, "Cold B", "an old loading promise must not populate the new repository's cache");
+        assert.equal(out.coldBDiagrams, 0);
+
+        assert.equal(out.concurrentSameUrl, true, "concurrent opens for the same repository must not invalidate each other");
+        assert.equal(out.concurrentSameStatus, 200);
+        assert.equal(out.concurrentCrossDifferent, true);
+        assert.equal(out.concurrentCrossFirstStatus, 403);
+        assert.equal(out.concurrentCrossSecondStatus, 200);
+        assert.equal(out.concurrentCrossSecondTitle, "Cross A");
+
+        assert.equal(out.diskTitles[await realpath(repoA)], "Repo A");
+        assert.equal(out.diskTitles[await realpath(repoB)], "Repo B");
     } finally {
         await rm(scratch, { recursive: true, force: true });
     }
