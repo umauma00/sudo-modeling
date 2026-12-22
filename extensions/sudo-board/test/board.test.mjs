@@ -406,6 +406,23 @@ test("未送信の確認を同じ判定で受け取り、確認済み決定の b
     assert.deepEqual([d.confidence, d.by], ["confirmed", "新"]);
 });
 
+test("確認済みの仮定と決定に旧版を明示しても未送信を解除せず by を上書きしない", async () => {
+    const board = await openBoard("stale-confirmed");
+    await board.update({ assumptions: [{ id: "A", text: "旧" }], decisions: [{ id: "D", text: "旧" }] });
+    const old = structuredClone(await board.get());
+    await board.update({ assumptions: [{ id: "A", text: "新" }], decisions: [{ id: "D", text: "新" }] });
+    const current = await board.get();
+    await board.update({ decisions: [{ id: "D", confidence: "confirmed", by: "担当者", rev: current.decisions[0].rev }] });
+    assert.equal((await board.post("/api/assumption", { id: "A", status: "confirmed" })).status, 200);
+    const result = await board.update({
+        assumptions: [{ id: "A", status: "confirmed", rev: old.assumptions[0].rev }],
+        decisions: [{ id: "D", confidence: "confirmed", by: "別人", rev: old.decisions[0].rev }],
+    });
+    const { assumptions: [a], decisions: [d] } = await board.get();
+    assert.deepEqual([a.unsent, d.by], [true, "担当者"]);
+    assert.equal(result.warnings.length, 2);
+});
+
 test("改訂直後の版を予測して同じ更新の次の要素で確認することはできない", async () => {
     const board = await openBoard("predict-rev");
     await board.update({ assumptions: [{ id: "A", text: "旧" }], decisions: [{ id: "D", text: "旧" }] });
@@ -425,6 +442,25 @@ test("確認も by もない決定の改訂では確度を維持し、格下げ�
     const result = await board.update({ decisions: [{ id: "D", text: "新" }, { id: "H", text: "新" }] });
     assert.deepEqual(result.warnings, []);
     assert.deepEqual((await board.get()).decisions.map((d) => d.confidence), ["unverified", "hypothesis"]);
+});
+
+test("未確認の決定の改訂と同時に指定した確度変更や by を無視したときは警告する", async () => {
+    const board = await openBoard("edit-confidence");
+    await board.update({ decisions: [
+        { id: "D", text: "旧" },
+        { id: "E", text: "旧", confidence: "unverified" },
+        { id: "F", text: "旧" },
+    ] });
+    const result = await board.update({ decisions: [
+        { id: "D", text: "新", confidence: "confirmed" },
+        { id: "E", text: "新", by: "担当者" },
+        { id: "F", text: "新", confidence: "unverified" },
+    ] });
+    assert.equal(result.warnings.length, 3);
+    for (const warning of result.warnings) assert.match(warning, /確度.*by.*get_board.*現在の rev.*別に更新/);
+    assert.deepEqual((await board.get()).decisions.map((d) => [d.confidence, d.by]), [
+        ["hypothesis", undefined], ["unverified", undefined], ["hypothesis", undefined],
+    ]);
 });
 
 test("不正な itemSeq と版を読み込んでも有効な最大版から整数で採番する", async () => {

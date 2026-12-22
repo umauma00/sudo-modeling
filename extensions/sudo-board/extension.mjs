@@ -711,9 +711,9 @@ function applyUpdate(board, input) {
     const sending = sendingBoards.get(boardFile(storage, board.boardId))?.keys;
     const warnings = [];
     const initialSeq = board.itemSeq;
-    // 同じ確認の再送は許すが、この呼び出しで採番された版は予測できても確認させない。
+    // 版の省略は同じ確認の再送に限る。この呼び出しで採番された版は予測できても確認させない。
     const cannotConfirm = (item, current, rev) =>
-        item.rev > initialSeq || (current !== "confirmed" && rev !== item.rev);
+        item.rev > initialSeq || (rev !== undefined ? rev !== item.rev : current !== "confirmed");
     const changedDiagrams = new Set();
     const askedQuestions = [];
     let changed = false;
@@ -976,6 +976,8 @@ function applyUpdate(board, input) {
                 item.confidence = "hypothesis";
                 delete item.by;
                 warnings.push(`決定 "${id}" の内容が変わったので、仮置きに戻しました。確認後に現在の rev を指定して更新してください。`);
+            } else if (raw.by !== undefined || (raw.confidence !== undefined && raw.confidence !== item.confidence)) {
+                warnings.push(`決定 "${id}" の確度と by は変更していません。get_board で内容を確かめ、現在の rev を指定して別に更新してください。`);
             }
         } else if (!created && raw.confidence === "confirmed" && cannotConfirm(item, item.confidence, raw.rev)) {
             warnings.push(`決定 "${id}" の確度は変更していません。get_board で内容を確かめ、現在の rev を指定してください。`);

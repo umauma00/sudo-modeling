@@ -397,6 +397,7 @@ main[data-view="text"] > * { max-width: 672px; }
 }
 
 .sb-choice:hover { border-color: var(--ink); }
+.sb-choice:disabled { border-color: var(--line); color: var(--muted); cursor: default; }
 .sb-choice[aria-pressed="true"] { border-color: var(--action); background: var(--action-wash); font-weight: 600; }
 .sb-choice[data-verdict="confirmed"][aria-pressed="true"] { border-color: var(--ok); background: var(--ok-wash); }
 .sb-choice[data-verdict="rejected"][aria-pressed="true"] { border-color: var(--no); background: var(--no-wash); }
