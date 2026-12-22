@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / Node ${{ matrix.node }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        # Node 版の選定理由（2026-12 時点の nodejs/Release スケジュールに基づく）:
+        # - 20: extensions/sudo-board とルート package.json の engines (>=20.6) の下限メジャー確認
+        #       （2026-04-30 に EOL だが、engines 宣言を保つ間の回帰検知のため含める）
+        # - 22: Maintenance LTS（EOL 2027-04-30）
+        # - 24: Maintenance LTS（EOL 2028-04-30）
+        # - 26: Active LTS（EOL 2029-04-30）
+        # - 18: 2025-04-30 に EOL かつ sudo-board テストの前提 (>=20.6) を満たさないため除外
+        node: ["20", "22", "24", "26"]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js ${{ matrix.node }}
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          # 依存パッケージと lockfile がないため、自動キャッシュを明示的に無効化する
+          package-manager-cache: false
+
+      - name: Check version consistency
+        run: npm run check:versions
+
+      - name: Check example spec HTML freshness
+        run: npm run check:spec-html
+
+      - name: Run spec-html tests
+        run: npm run test:spec-html
+
+      - name: Run example tests (TZ=Asia/Tokyo)
+        # scripts/run-tests.mjs が子プロセスに TZ=Asia/Tokyo を渡すため Linux / Windows 共通で動く
+        run: npm run test:example
+
+      - name: Run sudo-board tests
+        run: npm run test:board
