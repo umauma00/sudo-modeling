@@ -155,7 +155,9 @@ test("改行が CRLF でも、古いとは言わない", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "spec-html-"));
   cpSync(EX, dir, { recursive: true });
   const spec = path.join(dir, SPEC_REL);
+  const lf = readFileSync(spec, "utf8").replace(/\r\n?/g, "\n");
+  writeFileSync(spec, lf);
   execFileSync(process.execPath, [SCRIPT, spec], { stdio: "pipe" });
-  writeFileSync(spec, readFileSync(spec, "utf8").replace(/\n/g, "\r\n"));
+  writeFileSync(spec, lf.replace(/\n/g, "\r\n"));
   execFileSync(process.execPath, [SCRIPT, spec, "--check"], { stdio: "pipe" });
 });
