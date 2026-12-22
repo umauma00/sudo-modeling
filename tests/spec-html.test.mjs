@@ -24,12 +24,14 @@ const plain = (h) => h
   .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&")
   .replace(/\s+/g, "");
 
-test("spec.md の箇条書きの文は、すべて HTML に出ている", () => {
-  const body = plain(html).replace(/。/g, "");
+function checkBulletLines(md, body) {
   const missing = [];
-  for (const line of specText.split("\n")) {
+  let checkedLines = 0;
+  let checkedPieces = 0;
+  for (const line of md.split(/\r?\n/)) {
     const m = line.match(/^\s*(?:-|\d+\.)\s+(.*)$/);
     if (!m) continue;
+    checkedLines += 1;
     // 確度タグ、ID、行末の参照、ラベルは表示の形が変わるので外して、文そのものを比べる
     let t = m[1]
       .replace(/^(?:R|UC|AC|Q|A|K)\d+\s+(?:\[(?:confirmed|hypothesis|unverified)[^\]]*\]\s*)?/, "")
@@ -40,23 +42,43 @@ test("spec.md の箇条書きの文は、すべて HTML に出ている", () => 
       .replace(/\s+/g, "");
     // 句点と、表の見出しになったラベル（基本の流れ: など）の区切りは、表示で落ちてよい
     for (const piece of t.replace(/。/g, "").split(/[:：]|使わない言い方|英語名は未確定|現状|この仕様|（|）|、/)) {
-      if (piece.length >= 4 && !body.includes(piece)) missing.push(piece);
+      if (piece.length >= 4) {
+        checkedPieces += 1;
+        if (!body.includes(piece)) missing.push(piece);
+      }
     }
   }
-  assert.deepEqual(missing, []);
+  return { checkedLines, checkedPieces, missing };
+}
+
+test("spec.md の箇条書きの文は、すべて HTML に出ている", () => {
+  const body = plain(html).replace(/。/g, "");
+  const actual = checkBulletLines(specText, body);
+  assert.ok(actual.checkedLines > 0, "箇条書きが 1 件も抽出されていません");
+  assert.ok(actual.checkedPieces > 0, "検証対象の文が 1 件も抽出されていません");
+  assert.deepEqual(actual.missing, []);
+
+  // LF 環境でも CRLF 入力で空振りしないことを確かめる
+  const crlf = checkBulletLines(specText.replace(/\r?\n/g, "\r\n"), body);
+  assert.equal(crlf.checkedLines, actual.checkedLines);
+  assert.equal(crlf.checkedPieces, actual.checkedPieces);
+  assert.deepEqual(crlf.missing, []);
 });
 
 test("確度の行を数え、10 章はそこにしかない項目だけを数える", () => {
   const tally = html.match(/aria-label="確認済み (\d+) 件、仮置き (\d+) 件、未確認 (\d+) 件"/);
   assert.ok(tally);
   const [main, open] = specText.split("## 10.");
+  assert.ok(open !== undefined, "10 章が見つかりません");
+  const mainLines = main.split(/\r?\n/);
+  const openLines = open.split(/\r?\n/);
   const tagged = (l, lv) =>
     new RegExp(`^\\s*(?:-|\\d+\\.)\\s+(?:R|UC|AC|Q|A|K)\\d+\\s+\\[${lv}[\\s\\]]`).test(l) ||
     new RegExp(`\\[${lv}(?:\\s[^\\]]*)?\\]\\s*$`).test(l);
-  const idsElsewhere = new Set(main.split("\n").map((l) => (l.match(/^\s*-\s+((?:R|UC|AC)\d+)\s+\[/) || [])[1]).filter(Boolean));
+  const idsElsewhere = new Set(mainLines.map((l) => (l.match(/^\s*-\s+((?:R|UC|AC)\d+)\s+\[/) || [])[1]).filter(Boolean));
   const count = (lv) =>
-    main.split("\n").filter((l) => tagged(l, lv)).length +
-    open.split("\n").filter((l) => tagged(l, lv) && !idsElsewhere.has((l.match(/^\s*-\s+((?:R|UC|AC)\d+)\s/) || [])[1])).length;
+    mainLines.filter((l) => tagged(l, lv)).length +
+    openLines.filter((l) => tagged(l, lv) && !idsElsewhere.has((l.match(/^\s*-\s+((?:R|UC|AC)\d+)\s/) || [])[1])).length;
   assert.equal(Number(tally[1]), count("confirmed"));
   assert.equal(Number(tally[2]), count("hypothesis"));
   assert.equal(Number(tally[3]), count("unverified"));

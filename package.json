@@ -7,10 +7,10 @@
   },
   "scripts": {
     "test": "node scripts/run-tests.mjs",
-    "test:spec-html": "node --test tests/spec-html.test.mjs",
+    "test:spec-html": "node scripts/run-tests.mjs spec-html",
     "test:board": "node scripts/run-tests.mjs board",
     "test:example": "node scripts/run-tests.mjs example",
-    "check:spec-html": "node skills/sudo-modeling/scripts/spec-html.mjs examples/meeting-room-checkin/repo/.github/specs/NO-JIRA/room-checkin.spec.md --check",
-    "check:versions": "node scripts/check-versions.mjs"
+    "check:spec-html": "node scripts/run-tests.mjs spec-html-check",
+    "check:versions": "node scripts/run-tests.mjs versions"
   }
 }

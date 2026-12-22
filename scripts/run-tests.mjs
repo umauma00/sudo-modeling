@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 // 全テストとチェックを OS に依存せず順に実行する。
 // Windows でも作例テストに TZ=Asia/Tokyo を渡せるよう、子プロセスの環境変数で指定する。
+// 各テスト群は対象ディレクトリから *.test.js / *.test.mjs を動的に列挙して実行する。
 //
 // 使い方:
 //   node scripts/run-tests.mjs             # すべて実行
 //   node scripts/run-tests.mjs <名前...>   # 指定した項目だけ実行
 
 import { spawnSync } from "node:child_process";
+import { readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -14,6 +16,47 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const BOARD_DIR = path.join(ROOT, "extensions", "sudo-board");
 const EXAMPLE_DIR = path.join(ROOT, "examples", "meeting-room-checkin", "repo");
 const BOARD_REGISTER_URL = pathToFileURL(path.join(BOARD_DIR, "test", "register-stub.mjs")).href;
+const TEST_FILE_RE = /^.+\.test\.m?js$/;
+
+function collectTestFiles(testDir, cwd) {
+  const found = [];
+
+  function walk(dir) {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch (error) {
+      throw new Error(
+        `テストディレクトリを読み取れません (${dir}): ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    for (const entry of entries) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name === "node_modules") continue;
+        walk(fullPath);
+      } else if (entry.isFile() && TEST_FILE_RE.test(entry.name)) {
+        // node --test に渡す相対パスは Windows でも glob 解釈と衝突しない POSIX 区切りにそろえる
+        found.push(path.relative(cwd, fullPath).split(path.sep).join("/"));
+      }
+    }
+  }
+
+  walk(testDir);
+  found.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  return found;
+}
+
+function resolveTaskArgs(task) {
+  if (!task.testDir) return task.args;
+  const files = collectTestFiles(task.testDir, task.cwd);
+  if (files.length === 0) {
+    throw new Error(
+      `テストファイル (*.test.js / *.test.mjs) が 1 件も見つかりません: ${task.testDir}`,
+    );
+  }
+  return [...task.testArgs, ...files];
+}
 
 const TASKS = [
   {
@@ -35,20 +78,23 @@ const TASKS = [
   {
     name: "spec-html",
     label: "spec-html のテスト",
-    args: ["--test", "tests/spec-html.test.mjs"],
+    testDir: path.join(ROOT, "tests"),
+    testArgs: ["--test"],
     cwd: ROOT,
   },
   {
     name: "example",
     label: "作例のテスト (TZ=Asia/Tokyo)",
-    args: ["--test", "test/reservations.test.js"],
+    testDir: path.join(EXAMPLE_DIR, "test"),
+    testArgs: ["--test"],
     cwd: EXAMPLE_DIR,
     env: { TZ: "Asia/Tokyo" },
   },
   {
     name: "board",
     label: "sudo-board のテスト",
-    args: ["--import", BOARD_REGISTER_URL, "--test", "test/board.test.mjs"],
+    testDir: path.join(BOARD_DIR, "test"),
+    testArgs: ["--import", BOARD_REGISTER_URL, "--test"],
     cwd: BOARD_DIR,
   },
 ];
@@ -85,7 +131,14 @@ for (let i = 0; i < queue.length; i += 1) {
   if (queue.length > 1) {
     console.log(`\n==> [${i + 1}/${queue.length}] ${task.label}`);
   }
-  const result = spawnSync(process.execPath, task.args, {
+  let args;
+  try {
+    args = resolveTaskArgs(task);
+  } catch (error) {
+    console.error(`NG: ${error instanceof Error ? error.message : String(error)}`);
+    process.exit(1);
+  }
+  const result = spawnSync(process.execPath, args, {
     cwd: task.cwd,
     env: buildEnv(task.env),
     stdio: "inherit",
