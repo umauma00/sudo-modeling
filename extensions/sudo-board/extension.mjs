@@ -143,9 +143,11 @@ function localDate() {
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+let tmpSeq = 0;
+
 async function writeJsonAtomically(file, value) {
     await mkdir(dirname(file), { recursive: true });
-    const tmp = `${file}.${process.pid}.tmp`;
+    const tmp = `${file}.${process.pid}.${++tmpSeq}.tmp`;
     await writeFile(tmp, `${JSON.stringify(value, null, 2)}\n`, "utf8");
     await rename(tmp, file);
 }
@@ -205,14 +207,19 @@ const boards = new Map();
 const loading = new Map();
 const saveTimers = new Map();
 const instances = new Map();
+const activeInstances = new Set();
+const staleInstances = new Set();
 const boardGenerations = new WeakMap();
+const replacedBoards = new WeakSet();
 const pendingWrites = new Set();
+const fileWriteQueues = new Map();
 // Bumped every time adoptRoot switches repositories, so in-flight reads, saves,
 // requests and sends from an earlier repository cannot leak into the current one.
 let repoGeneration = 0;
 let openQueue = Promise.resolve();
 
 const STALE_REPO_MESSAGE = "リポジトリが切り替わりました。パネルを開き直してください。";
+const STALE_ACTION_MESSAGE = "リポジトリが切り替わりました。sudo-board を開き直してください。";
 
 function isCurrentBoard(board) {
     return boardGenerations.get(board) === repoGeneration;
@@ -222,6 +229,17 @@ function trackWrite(promise) {
     pendingWrites.add(promise);
     promise.finally(() => pendingWrites.delete(promise));
     return promise;
+}
+
+function queueFileWrite(file, fn) {
+    const prev = fileWriteQueues.get(file) || Promise.resolve();
+    const run = prev.then(fn, fn);
+    const settled = run.catch(() => {});
+    fileWriteQueues.set(file, settled);
+    settled.finally(() => {
+        if (fileWriteQueues.get(file) === settled) fileWriteQueues.delete(file);
+    });
+    return run;
 }
 
 function serializeOpen(fn) {
@@ -327,56 +345,155 @@ function currentStorageTarget() {
     };
 }
 
-async function writeBoard(board, target = null) {
-    if (!target && !isCurrentBoard(board)) return;
-    const dest = target || currentStorageTarget();
-    const run = (async () => {
+async function noteProject(dest) {
+    const shouldNote = dest.gen === repoGeneration ? !projectNoted : !dest.noted;
+    if (!shouldNote) return;
+    // Says which repository this folder belongs to, for whoever looks into it later.
+    if (dest.gen === repoGeneration) projectNoted = true;
+    dest.noted = true;
+    const file = join(dest.dir, "project.json");
+    await queueFileWrite(file, () => writeJsonAtomically(file, { root: dest.root }));
+}
+
+async function writeCurrentBoard(boardId) {
+    const gen = repoGeneration;
+    const dest = currentStorageTarget();
+    const initial = boards.get(boardId);
+    if (!initial || !isCurrentBoard(initial)) return;
+    const file = join(dest.dir, "boards", `${boardId}.json`);
+    const run = queueFileWrite(file, async () => {
+        // Re-check the current board reference right before writing in the same generation,
+        // so a board replaced by clear_board is never resurrected.
+        const board = gen === repoGeneration ? boards.get(boardId) : replacedBoards.has(initial) ? null : initial;
+        if (!board || (gen === repoGeneration && !isCurrentBoard(board))) return;
         try {
-            await writeJsonAtomically(join(dest.dir, "boards", `${board.boardId}.json`), board);
-            const shouldNote = dest.gen === repoGeneration ? !projectNoted : !dest.noted;
-            if (shouldNote) {
-                // Says which repository this folder belongs to, for whoever looks into it later.
-                if (dest.gen === repoGeneration) projectNoted = true;
-                dest.noted = true;
-                await writeJsonAtomically(join(dest.dir, "project.json"), { root: dest.root });
-            }
+            await writeJsonAtomically(file, board);
+            await noteProject(dest);
         } catch (error) {
-            log(`Could not save board "${board.boardId}": ${error.message}`, "warning");
+            log(`Could not save board "${boardId}": ${error.message}`, "warning");
         }
-    })();
+    });
+    return trackWrite(run);
+}
+
+async function writeBoardSnapshot(snapshot, target, waitBefore = null) {
+    const file = join(target.dir, "boards", `${snapshot.boardId}.json`);
+    const run = queueFileWrite(file, async () => {
+        if (waitBefore?.length) await Promise.allSettled(waitBefore);
+        try {
+            await writeJsonAtomically(file, snapshot);
+            await noteProject(target);
+        } catch (error) {
+            log(`Could not save board "${snapshot.boardId}": ${error.message}`, "warning");
+        }
+    });
+    return trackWrite(run);
+}
+
+// Applies a delayed outcome (a send that succeeded or failed after a repository switch)
+// to the originating repository's board without leaking into another repository.
+async function persistStaleBoardMutation(target, boardId, fallbackBoard, mutate) {
+    const file = join(target.dir, "boards", `${boardId}.json`);
+    const run = queueFileWrite(file, async () => {
+        if (dataDir() === target.dir && boards.has(boardId)) {
+            const live = boards.get(boardId);
+            if (mutate(live)) touch(live);
+            return;
+        }
+        if (dataDir() === target.dir && loading.has(boardId)) {
+            await loading.get(boardId).catch(() => {});
+            if (dataDir() === target.dir && boards.has(boardId)) {
+                const live = boards.get(boardId);
+                if (mutate(live)) touch(live);
+                return;
+            }
+        }
+        let targetBoard = null;
+        try {
+            const raw = JSON.parse(await readFile(file, "utf8"));
+            if (raw && typeof raw === "object") targetBoard = raw;
+        } catch (error) {
+            if (error.code !== "ENOENT") {
+                log(`Could not read board "${boardId}" for delayed update: ${error.message}`, "warning");
+                return;
+            }
+        }
+        if (!targetBoard) {
+            targetBoard = structuredClone(fallbackBoard);
+        } else {
+            for (const key of ["diagrams", "assumptions", "questions", "decisions", "glossary"]) {
+                if (!Array.isArray(targetBoard[key])) targetBoard[key] = [];
+            }
+        }
+        if (!mutate(targetBoard)) return;
+        targetBoard.revision = (Number(targetBoard.revision) || 0) + 1;
+        targetBoard.updatedAt = now();
+        try {
+            await writeJsonAtomically(file, targetBoard);
+            await noteProject(target);
+        } catch (error) {
+            log(`Could not save board "${boardId}": ${error.message}`, "warning");
+        }
+    });
     return trackWrite(run);
 }
 
 function scheduleSave(board) {
     if (!isCurrentBoard(board)) return;
     const gen = repoGeneration;
-    clearTimeout(saveTimers.get(board.boardId));
-    saveTimers.set(
-        board.boardId,
-        setTimeout(() => {
-            if (gen !== repoGeneration) return;
-            saveTimers.delete(board.boardId);
-            void writeBoard(board);
-        }, 150),
-    );
+    const boardId = board.boardId;
+    clearTimeout(saveTimers.get(boardId));
+    const timer = setTimeout(() => {
+        if (gen !== repoGeneration) return;
+        if (saveTimers.get(boardId) !== timer) return;
+        saveTimers.delete(boardId);
+        void writeCurrentBoard(boardId);
+    }, 150);
+    saveTimers.set(boardId, timer);
 }
 
-function drainDirtyBoards() {
+function drainDirtySnapshots() {
     const target = currentStorageTarget();
     const dirty = [];
     for (const [boardId, timer] of saveTimers) {
         clearTimeout(timer);
         saveTimers.delete(boardId);
         const board = boards.get(boardId);
-        if (board) dirty.push(board);
+        if (board && isCurrentBoard(board)) dirty.push(structuredClone(board));
     }
     return { target, dirty };
 }
 
 async function flushSaves() {
-    const { target, dirty } = drainDirtyBoards();
-    await Promise.allSettled([...pendingWrites]);
-    for (const board of dirty) await writeBoard(board, target);
+    const gen = repoGeneration;
+    const dirtyIds = new Set();
+    const collectDirty = () => {
+        for (const [boardId, timer] of saveTimers) {
+            clearTimeout(timer);
+            saveTimers.delete(boardId);
+            dirtyIds.add(boardId);
+        }
+    };
+    collectDirty();
+    while (pendingWrites.size > 0 || dirtyIds.size > 0) {
+        if (gen !== repoGeneration) return;
+        if (pendingWrites.size > 0) {
+            await Promise.allSettled([...pendingWrites]);
+            continue;
+        }
+        collectDirty();
+        const ids = [...dirtyIds];
+        dirtyIds.clear();
+        for (const boardId of ids) {
+            if (gen !== repoGeneration) return;
+            if (saveTimers.has(boardId)) {
+                clearTimeout(saveTimers.get(boardId));
+                saveTimers.delete(boardId);
+            }
+            await writeCurrentBoard(boardId);
+        }
+        collectDirty();
+    }
 }
 
 function touch(board) {
@@ -401,13 +518,13 @@ async function loadInstances(gen = repoGeneration) {
 async function saveInstances() {
     const file = instancesFile();
     const data = Object.fromEntries([...instances.entries()].slice(-300));
-    const run = (async () => {
+    const run = queueFileWrite(file, async () => {
         try {
             await writeJsonAtomically(file, data);
         } catch (error) {
             log(`Could not save instance map: ${error.message}`, "warning");
         }
-    })();
+    });
     return trackWrite(run);
 }
 
@@ -432,12 +549,18 @@ async function adoptRoot(value) {
     if (rootKnown && real === (await realpath(projectRoot).catch(() => projectRoot))) return null;
     // Another repository: snapshot pending saves and switch all process state synchronously
     // before any await, so in-flight work from the old repository cannot leak into the new one.
-    const { target, dirty } = drainDirtyBoards();
+    const { target, dirty } = drainDirtySnapshots();
     const priorWrites = [...pendingWrites];
     repoGeneration += 1;
     rotateToken();
     disconnectAllClients();
     cancelAllRenderWaiters();
+    clearTimeout(activityTimer);
+    activityTimer = null;
+    agentActivity = { busy: false, intent: "", since: null };
+    for (const id of instances.keys()) staleInstances.add(id);
+    for (const id of activeInstances) staleInstances.add(id);
+    activeInstances.clear();
     boards.clear();
     loading.clear();
     instances.clear();
@@ -447,8 +570,8 @@ async function adoptRoot(value) {
     projectRoot = real;
     rootKnown = true;
     projectNoted = false;
-    await Promise.allSettled(priorWrites);
-    for (const board of dirty) await writeBoard(board, target);
+    const dirtyFlushes = dirty.map((snapshot) => writeBoardSnapshot(snapshot, target, priorWrites));
+    await Promise.allSettled([...priorWrites, ...dirtyFlushes]);
     await loadInstances(repoGeneration);
     return null;
 }
@@ -972,7 +1095,18 @@ function withStatus(current, status, how) {
     };
 }
 
-async function applySpec(board, raw, warnings) {
+function specPathToRead(board, raw) {
+    if (raw === undefined || raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
+    if (raw.text !== undefined) return null;
+    let path = board.spec?.path ?? null;
+    if (raw.path !== undefined) {
+        const cleaned = raw.path === null || raw.path === "" ? null : cleanSpecPath(raw.path);
+        if (cleaned !== null || !raw.path) path = cleaned;
+    }
+    return path;
+}
+
+function applySpec(board, raw, warnings, prefetched = null) {
     if (raw === undefined) return { changed: false };
     if (raw !== null && (typeof raw !== "object" || Array.isArray(raw))) {
         warnings.push("spec は { path }（ファイルから読む）か { text, path } の形で渡します。");
@@ -992,14 +1126,12 @@ async function applySpec(board, raw, warnings) {
     }
 
     // The text: given outright, or read from the file the path names.
-    const gen = boardGenerations.get(board);
     let given = null;
     let unreadable = false;
     if (raw.text !== undefined) {
         given = { text: normalizeSpecText(raw.text), source: "text" };
-    } else if (path) {
-        const read = await readSpecFile(path);
-        if (gen !== repoGeneration) return { changed: false };
+    } else if (path && prefetched && prefetched.path === path) {
+        const read = prefetched.read;
         if (read.error === undefined) {
             given = { text: read.text, source: "file" };
         } else {
@@ -1224,12 +1356,13 @@ const ACTIVITY_LIMIT_MS = 15 * 60 * 1000;
 let agentActivity = { busy: false, intent: "", since: null };
 let activityTimer = null;
 
-function setAgentActivity(next) {
+function setAgentActivity(next, gen = repoGeneration) {
+    if (gen !== repoGeneration) return;
     const busy = Boolean(next.busy);
     const value = { busy, intent: busy ? cleanText(next.intent ?? agentActivity.intent, 120) : "", since: busy ? agentActivity.since || Date.now() : null };
     // Every sign of work starts the limit again, so a long turn is not cut off midway.
     clearTimeout(activityTimer);
-    activityTimer = busy ? setTimeout(() => setAgentActivity({ busy: false }), ACTIVITY_LIMIT_MS) : null;
+    activityTimer = busy ? setTimeout(() => setAgentActivity({ busy: false }, gen), ACTIVITY_LIMIT_MS) : null;
     activityTimer?.unref?.();
     if (JSON.stringify(value) === JSON.stringify(agentActivity)) return;
     agentActivity = value;
@@ -1545,7 +1678,7 @@ async function sendToAgent(board, prompt, displayPrompt) {
     // Busy from before the send, not after: a short turn can end (session.idle) before the
     // send itself returns, and would then be left marked busy.
     const wasBusy = agentActivity.busy;
-    setAgentActivity({ busy: true });
+    setAgentActivity({ busy: true }, gen);
     try {
         try {
             await session.send({ prompt, displayPrompt, mode: "enqueue" });
@@ -1561,7 +1694,7 @@ async function sendToAgent(board, prompt, displayPrompt) {
         }
         return { ok: true };
     } catch (error) {
-        if (!wasBusy && (gen === repoGeneration || sendingBoards.size === 0)) setAgentActivity({ busy: false });
+        if (!wasBusy && gen === repoGeneration && sendingBoards.size <= 1) setAgentActivity({ busy: false }, gen);
         const message = `送信できませんでした: ${error.message}`;
         setStatus(board.boardId, { state: "error", message }, gen);
         return { ok: false, message };
@@ -1573,10 +1706,44 @@ async function sendToAgent(board, prompt, displayPrompt) {
 // the send is under way is not part of it and stays unsent.
 async function sendWithAnswers(board, makePrompt, displayPrompt) {
     const gen = boardGenerations.get(board);
+    const target = currentStorageTarget();
     const pending = pendingUserInput(board);
     const sentAnswers = new Map(board.questions.filter((q) => q.unsent).map((q) => [q.id, answerKey(q.answer)]));
     const sentVerdicts = new Map(board.assumptions.filter((a) => a.unsent).map((a) => [a.id, verdictKey(a)]));
     const sentChecks = new Map(board.diagrams.filter((d) => d.unsent).map((d) => [d.id, { rev: d.rev, key: checkKey(d) }]));
+
+    const applySentKeys = (targetBoard) => {
+        let changed = false;
+        for (const question of targetBoard.questions) {
+            if (!sentAnswers.has(question.id)) continue;
+            const nextKey = sentAnswers.get(question.id);
+            const prevKey = question.sentKey;
+            const prevUnsent = question.unsent;
+            question.sentKey = nextKey;
+            markQuestion(question);
+            if (question.sentKey !== prevKey || question.unsent !== prevUnsent) changed = true;
+        }
+        for (const assumption of targetBoard.assumptions) {
+            if (!sentVerdicts.has(assumption.id)) continue;
+            const nextKey = sentVerdicts.get(assumption.id);
+            const prevKey = assumption.sentKey;
+            const prevUnsent = assumption.unsent;
+            assumption.sentKey = nextKey;
+            markAssumption(assumption);
+            if (assumption.sentKey !== prevKey || assumption.unsent !== prevUnsent) changed = true;
+        }
+        for (const diagram of targetBoard.diagrams) {
+            const sentCheck = sentChecks.get(diagram.id);
+            // Redrawn while the send was under way: the new drawing has a check state of its own.
+            if (!sentCheck || sentCheck.rev !== diagram.rev) continue;
+            const prevKey = diagram.checkSentKey;
+            const prevUnsent = diagram.unsent;
+            diagram.checkSentKey = sentCheck.key;
+            markDiagram(diagram);
+            if (diagram.checkSentKey !== prevKey || diagram.unsent !== prevUnsent) changed = true;
+        }
+        return changed;
+    };
 
     sendingBoards.add(board.boardId);
     let sent;
@@ -1585,27 +1752,17 @@ async function sendWithAnswers(board, makePrompt, displayPrompt) {
     } finally {
         if (gen === repoGeneration) sendingBoards.delete(board.boardId);
     }
-    if (gen !== repoGeneration) return { ok: false, status: 403, message: STALE_REPO_MESSAGE };
+    const carried = sentAnswers.size + sentVerdicts.size + sentChecks.size;
+    if (gen !== repoGeneration) {
+        if (sent.ok && carried > 0) {
+            await persistStaleBoardMutation(target, board.boardId, board, applySentKeys);
+        }
+        return { ok: false, status: 403, message: STALE_REPO_MESSAGE, sentOk: sent.ok };
+    }
     if (!sent.ok) return sent;
 
-    for (const question of board.questions) {
-        if (!sentAnswers.has(question.id)) continue;
-        question.sentKey = sentAnswers.get(question.id);
-        markQuestion(question);
-    }
-    for (const assumption of board.assumptions) {
-        if (!sentVerdicts.has(assumption.id)) continue;
-        assumption.sentKey = sentVerdicts.get(assumption.id);
-        markAssumption(assumption);
-    }
-    for (const diagram of board.diagrams) {
-        const sentCheck = sentChecks.get(diagram.id);
-        // Redrawn while the send was under way: the new drawing has a check state of its own.
-        if (!sentCheck || sentCheck.rev !== diagram.rev) continue;
-        diagram.checkSentKey = sentCheck.key;
-        markDiagram(diagram);
-    }
-    return { ok: true, carried: sentAnswers.size + sentVerdicts.size + sentChecks.size };
+    applySentKeys(board);
+    return { ok: true, carried };
 }
 
 async function submitToAgent(board, { comment, context }) {
@@ -1617,7 +1774,7 @@ async function submitToAgent(board, { comment, context }) {
     if (!total) return { ok: false, message: "送る内容がありません。質問に答えるか、補足を書いてください。" };
 
     const sent = await sendWithAnswers(board, (now) => buildPrompt(board, now, comment, context), `sudoボードから回答を送信（${total} 件）`);
-    if (!sent.ok) return sent;
+    if (!sent.ok) return sent.status ? { ok: false, status: sent.status, message: sent.message } : sent;
     touch(board);
     setStatus(board.boardId, { state: "waiting", message: "送信しました。エージェントが図を更新します。" }, gen);
     return { ok: true, sent: total };
@@ -1630,6 +1787,7 @@ const SPEC_REQUEST_PATIENCE_MS = 10 * 60 * 1000;
 // "生成不可" of its own.
 async function requestSpec(board, rawJira) {
     const gen = boardGenerations.get(board);
+    const target = currentStorageTarget();
     if (!session) return { ok: false, message: "Copilot セッションの準備ができていません。少し待ってからもう一度押してください。" };
     if (sendingBoards.has(board.boardId)) return { ok: false, message: "送信中です。終わってから、もう一度押してください。" };
     if (board.spec?.status === "confirmed") return { ok: false, message: "仕様は確定しています。変えるときは、チャットで頼んでください。" };
@@ -1653,7 +1811,18 @@ async function requestSpec(board, rawJira) {
     board.specRequest = request;
     touch(board);
     const sent = await sendWithAnswers(board, (pending) => buildSpecRequestPrompt(board, pending, { jira, path, readiness }), "sudoボードから仕様の出力を依頼");
-    if (gen !== repoGeneration) return { ok: false, status: 403, message: STALE_REPO_MESSAGE };
+    if (gen !== repoGeneration) {
+        const delivered = sent.ok || sent.sentOk === true;
+        if (!delivered) {
+            const requestJson = JSON.stringify(request);
+            await persistStaleBoardMutation(target, board.boardId, board, (targetBoard) => {
+                if (JSON.stringify(targetBoard.specRequest) !== requestJson) return false;
+                targetBoard.specRequest = before ? structuredClone(before) : null;
+                return true;
+            });
+        }
+        return { ok: false, status: 403, message: STALE_REPO_MESSAGE };
+    }
     if (!sent.ok) {
         // Undo our own change only: the agent may have answered something meanwhile.
         if (board.specRequest === request) board.specRequest = before;
@@ -1700,6 +1869,7 @@ function buildApprovalPrompt(board, open, waiting, headerLines) {
 
 async function approveSpec(board, rev) {
     const gen = boardGenerations.get(board);
+    const target = currentStorageTarget();
     if (!session) return { ok: false, message: "Copilot セッションの準備ができていません。少し待ってからもう一度押してください。" };
     if (!board.spec) return { ok: false, status: 404, message: "仕様がまだありません。" };
     if (board.spec.status === "confirmed") return { ok: true, already: true };
@@ -1739,7 +1909,17 @@ async function approveSpec(board, rev) {
     } finally {
         if (gen === repoGeneration) sendingBoards.delete(board.boardId);
     }
-    if (gen !== repoGeneration) return { ok: false, status: 403, message: STALE_REPO_MESSAGE };
+    if (gen !== repoGeneration) {
+        if (!sent.ok) {
+            const confirmedJson = JSON.stringify(confirmed);
+            await persistStaleBoardMutation(target, board.boardId, board, (targetBoard) => {
+                if (JSON.stringify(targetBoard.spec) !== confirmedJson) return false;
+                targetBoard.spec = structuredClone(shown);
+                return true;
+            });
+        }
+        return { ok: false, status: 403, message: STALE_REPO_MESSAGE };
+    }
     if (!sent.ok) {
         // Undo our own change only: the agent may have sent newer text while we waited.
         if (board.spec === confirmed) {
@@ -1777,10 +1957,14 @@ const sudoBoard = createCanvas({
                 "ボードの現在の状態を読む。図（Mermaid と描画結果）、仮定と判定、質問と回答、決定、用語集、引き渡し仕様、ステージ、まだエージェントに送られていないユーザー入力（pendingUserInput）を返す。",
             inputSchema: { type: "object", properties: {}, additionalProperties: false },
             handler: async (ctx) => {
+                if (staleInstances.has(ctx.instanceId)) {
+                    throw new Error(STALE_ACTION_MESSAGE);
+                }
                 const gen = repoGeneration;
+                if (ctx.instanceId != null) activeInstances.add(ctx.instanceId);
                 const board = await loadBoard(boardIdFor(ctx.instanceId));
-                if (gen !== repoGeneration) {
-                    throw new Error("リポジトリが切り替わりました。sudo-board を開き直してください。");
+                if (gen !== repoGeneration || staleInstances.has(ctx.instanceId)) {
+                    throw new Error(STALE_ACTION_MESSAGE);
                 }
                 if (board.specRequest?.state === "requested") board.specRequest.seen = true;
                 return { ...publicBoard(board), pendingUserInput: pendingUserInput(board) };
@@ -1910,18 +2094,32 @@ const sudoBoard = createCanvas({
                 },
             },
             handler: async (ctx) => {
+                if (staleInstances.has(ctx.instanceId)) {
+                    return { ok: false, error: STALE_ACTION_MESSAGE };
+                }
                 const input = ctx.input && typeof ctx.input === "object" ? ctx.input : {};
                 const gen = repoGeneration;
+                if (ctx.instanceId != null) activeInstances.add(ctx.instanceId);
                 const boardId = boardIdFor(ctx.instanceId);
-                const board = await loadBoard(boardId);
-                if (gen !== repoGeneration) {
-                    return { ok: false, error: "リポジトリが切り替わりました。sudo-board を開き直してください。" };
+                let board = await loadBoard(boardId);
+                if (gen !== repoGeneration || staleInstances.has(ctx.instanceId)) {
+                    return { ok: false, error: STALE_ACTION_MESSAGE };
+                }
+                // Read any spec file before mutating the shared board, so a switch during
+                // the read never leaves partial changes behind.
+                let prefetchedSpec = null;
+                while (true) {
+                    const pathToRead = specPathToRead(board, input.spec);
+                    if (!pathToRead || prefetchedSpec?.path === pathToRead) break;
+                    const read = await readSpecFile(pathToRead);
+                    if (gen !== repoGeneration || staleInstances.has(ctx.instanceId)) {
+                        return { ok: false, error: STALE_ACTION_MESSAGE };
+                    }
+                    prefetchedSpec = { path: pathToRead, read };
+                    board = boards.get(boardId) || board;
                 }
                 const result = applyUpdate(board, input);
-                const spec = await applySpec(board, input.spec, result.warnings);
-                if (gen !== repoGeneration) {
-                    return { ok: false, error: "リポジトリが切り替わりました。sudo-board を開き直してください。" };
-                }
+                const spec = applySpec(board, input.spec, result.warnings, prefetchedSpec);
                 let requestChanged = applySpecRequest(board, input.specRequest, result.warnings);
                 const request = board.specRequest;
                 if (input.specRequest === undefined && request) {
@@ -1950,7 +2148,12 @@ const sudoBoard = createCanvas({
                     const waits = watching ? result.changedDiagrams.map((diagram) => waitForRender(boardId, diagram)) : [];
                     touch(board);
                     setStatus(boardId, { state: "idle", message: "" }, gen);
-                    if (waits.length) render = await Promise.all(waits);
+                    if (waits.length) {
+                        render = await Promise.all(waits);
+                        if (gen !== repoGeneration) {
+                            return { ok: false, error: STALE_ACTION_MESSAGE };
+                        }
+                    }
                 }
                 for (const entry of render || []) {
                     if (entry.fit !== null && entry.fit < READABLE_FIT) result.warnings.push(tooWideWarning(entry));
@@ -1973,16 +2176,22 @@ const sudoBoard = createCanvas({
             description: "ボードを空にする（図・仮定・質問・決定・用語集・仕様をすべて消す）。ユーザーが明示的に頼んだときだけ使う。",
             inputSchema: { type: "object", properties: {}, additionalProperties: false },
             handler: async (ctx) => {
+                if (staleInstances.has(ctx.instanceId)) {
+                    return { ok: false, error: STALE_ACTION_MESSAGE };
+                }
                 const gen = repoGeneration;
+                if (ctx.instanceId != null) activeInstances.add(ctx.instanceId);
                 const boardId = boardIdFor(ctx.instanceId);
                 const board = await loadBoard(boardId);
-                if (gen !== repoGeneration) {
-                    return { ok: false, error: "リポジトリが切り替わりました。sudo-board を開き直してください。" };
+                if (gen !== repoGeneration || staleInstances.has(ctx.instanceId)) {
+                    return { ok: false, error: STALE_ACTION_MESSAGE };
                 }
-                const fresh = emptyBoard(boardId, board.title);
+                const current = boards.get(boardId) || board;
+                replacedBoards.add(current);
+                const fresh = emptyBoard(boardId, current.title);
                 boardGenerations.set(fresh, gen);
-                fresh.revision = board.revision;
-                fresh.diagramSeq = board.diagramSeq;
+                fresh.revision = current.revision;
+                fresh.diagramSeq = current.diagramSeq;
                 boards.set(boardId, fresh);
                 touch(fresh);
                 return { ok: true, revision: fresh.revision };
@@ -2001,11 +2210,15 @@ const sudoBoard = createCanvas({
             // this process happened to start.
             if (!named || rootProblem) await adoptSessionRoot(ctx.session?.workingDirectory);
             const boardId = input.boardId ? sanitizeBoardId(input.boardId) : boardIdFor(ctx.instanceId);
-            if (instances.get(ctx.instanceId) !== boardId) {
-                instances.set(ctx.instanceId, boardId);
-                void saveInstances();
-            }
             const board = await loadBoard(boardId, cleanText(input.title, 120));
+            if (ctx.instanceId != null) {
+                staleInstances.delete(ctx.instanceId);
+                activeInstances.add(ctx.instanceId);
+                if (instances.get(ctx.instanceId) !== boardId) {
+                    instances.set(ctx.instanceId, boardId);
+                    void saveInstances();
+                }
+            }
             openedAt.set(boardId, Date.now());
             if (input.title && board.revision === 0 && board.title !== input.title) {
                 board.title = cleanText(input.title, 120);
@@ -2018,10 +2231,7 @@ const sudoBoard = createCanvas({
                 status: `${c.diagrams ? `図 ${c.diagrams} 枚 / 未確認 ${c.open} 件` : "空"}${rootKnown ? "" : " / リポジトリ不明"}`,
             };
         }),
-    onClose: async () => {
-        await openQueue;
-        await flushSaves();
-    },
+    onClose: () => serializeOpen(() => flushSaves()),
 });
 
 await loadInstances();
