@@ -101,6 +101,15 @@ async function boardsDir() {
     return join(dataDir, project, "boards");
 }
 
+async function prepareBoardsDir() {
+    // Flush the instance map to create the project directory even when run alone.
+    await openBoard("fixture-setup");
+    await canvas.onClose();
+    const dir = await boardsDir();
+    await mkdir(dir, { recursive: true });
+    return dir;
+}
+
 before(async () => {
     dataDir = await mkdtemp(join(tmpdir(), "sudo-board-data-"));
     projectDir = await mkdtemp(join(tmpdir(), "sudo-board-project-"));
@@ -379,7 +388,7 @@ test("changing allowOther during submit keeps an unchanged choice sent", async (
 });
 
 test("clear rejects a concurrent update and hides legacy clearSeq on every view", async () => {
-    const dir = await boardsDir();
+    const dir = await prepareBoardsDir();
     await writeFile(join(dir, "legacy-clear.json"), JSON.stringify({ clearSeq: 12 }));
     const board = await openBoard("legacy-clear");
     const stream = await openSse(new URL(board.opened.url));
@@ -1142,7 +1151,7 @@ test("仕様を出す: a send that fails is undone; a second press while sending
 });
 
 test("仕様を出す: after a restart only the agent's 生成不可 is shown again", async () => {
-    const dir = await boardsDir();
+    const dir = await prepareBoardsDir();
     const saved = (id, specRequest) => writeFile(join(dir, `${id}.json`), JSON.stringify({ boardId: id, title: id, specRequest }), "utf8");
     await saved("restart-requested", { state: "requested", by: "board", jira: "ABC-1", at: new Date().toISOString() });
     await saved("restart-board", { state: "unavailable", by: "board", reasons: ["x"], at: new Date().toISOString() });
@@ -1787,7 +1796,7 @@ test("stale instanceIds from a previous repository are rejected until reopened i
             globalThis.__sudoBoardTestFs = {
                 async realpath(real, path) {
                     const value = await real(path);
-                    if (path === repoA) {
+                    if (value === ${JSON.stringify(await realpath(repoA))}) {
                         rootRead.resolve();
                         await release.promise;
                     }
@@ -2171,7 +2180,7 @@ test("in-flight approve-spec failure and submit success persist to the originati
             globalThis.__sudoBoardTestFs = {
                 async realpath(real, path) {
                     const value = await real(path);
-                    if (path === repoA) {
+                    if (value === ${JSON.stringify(await realpath(repoA))}) {
                         checking.resolve();
                         await release.promise;
                     }
@@ -3338,7 +3347,7 @@ test("update_board detects concurrent updates or clear during spec read, and two
 });
 
 test("a board file that cannot be parsed is set aside, not overwritten", async () => {
-    const dir = await boardsDir();
+    const dir = await prepareBoardsDir();
     await writeFile(join(dir, "broken.json"), "{ this is not json", "utf8");
     const board = await openBoard("broken");
     assert.equal((await board.get()).diagrams.length, 0);
