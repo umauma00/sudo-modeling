@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -20,7 +20,57 @@ let session;
 let canvas;
 
 const action = (name) => canvas.actions.find((a) => a.name === name).handler;
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+function defer() {
+    let resolve, reject;
+    const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+    return { promise, resolve, reject };
+}
+
+// Deadlines only diagnose a missing event. Ordering comes from the events.
+async function waitFor(promise, label, ms = 5000) {
+    let timer;
+    try {
+        return await Promise.race([promise, new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error("Timed out waiting for " + label)), ms);
+        })]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+function holdSend(session, error) {
+    const started = defer();
+    const release = defer();
+    session.onSend = async () => {
+        session.onSend = null;
+        started.resolve();
+        await release.promise;
+        if (error) throw new Error(error);
+    };
+    return { started: waitFor(started.promise, "SDK send"), release: release.resolve };
+}
+
+async function openSse(url) {
+    const control = new AbortController();
+    const res = await fetch(url.origin + "/events?" + url.searchParams, { signal: control.signal });
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    const state = { text: "", done: false };
+    async function until(ready) {
+        while (!ready() && !state.done) {
+            const next = await reader.read();
+            state.done = next.done;
+            if (!next.done) state.text += decoder.decode(next.value, { stream: true });
+        }
+        return ready();
+    }
+    return {
+        status: res.status, state,
+        readUntil: (pattern) => waitFor(until(() => pattern.test(state.text)), String(pattern)),
+        waitClosed: () => waitFor(until(() => state.done), "SSE close"),
+        close: () => control.abort(),
+    };
+}
 
 // One board per test, so that no test depends on what another left behind.
 async function openBoard(boardId, title = boardId) {
@@ -49,6 +99,15 @@ async function writeProjectFile(path, text) {
 async function boardsDir() {
     const [project] = (await readdir(dataDir)).filter((name) => /-[0-9a-f]{8}$/.test(name));
     return join(dataDir, project, "boards");
+}
+
+async function prepareBoardsDir() {
+    // Flush the instance map to create the project directory even when run alone.
+    await openBoard("fixture-setup");
+    await canvas.onClose();
+    const dir = await boardsDir();
+    await mkdir(dir, { recursive: true });
+    return dir;
 }
 
 before(async () => {
@@ -296,22 +355,127 @@ test("a reason stays with 違う; taking back a verdict or an answer the agent a
 test("an answer given while a send is under way is not counted as sent", async () => {
     const board = await modelingBoard("race");
     await board.post("/api/answer", { questionId: "Q1", choice: 0 });
-    session.delayMs = 200;
+    const held = holdSend(session);
     try {
         const submitting = board.post("/api/submit", {});
-        await sleep(50);
+        await held.started;
         await board.post("/api/answer", { questionId: "Q2", choice: 1 });
         await board.post("/api/answer", { questionId: "Q1", choice: 2 });
         assert.equal((await board.post("/api/submit", {})).status, 409, "a second send waits for the first");
+        held.release();
         assert.deepEqual(await (await submitting).json(), { ok: true, sent: 1 });
     } finally {
-        session.delayMs = 0;
+        held.release();
     }
     const { prompt } = session.sent.at(-1);
     assert.ok(prompt.includes("- [Q1] どこから申請しますか？（対象の図: S） → 「画面」"));
     assert.ok(!prompt.includes("[Q2]"));
     const pending = (await board.get()).pendingUserInput.answers;
     assert.deepEqual(pending.map((a) => [a.id, a.answer]), [["Q1", "両方"], ["Q2", "チャット"]], "both the new answer and the changed one are still to be sent");
+});
+
+test("changing allowOther during submit keeps an unchanged choice sent", async () => {
+    const board = await modelingBoard("allow-other-send");
+    await board.post("/api/answer", { questionId: "Q1", choice: 0 });
+    const held = holdSend(session);
+    const sending = board.post("/api/submit", {});
+    await held.started;
+    await board.update({ questions: [{ id: "Q1", allowOther: false }] });
+    held.release();
+    assert.equal((await sending).status, 200);
+    assert.equal((await board.get()).questions[0].unsent, false);
+    assert.equal((await board.post("/api/submit", {})).status, 409);
+});
+
+test("clear_board resets sending status even when the cancelled send times out", async () => {
+    const board = await modelingBoard("clear-sending");
+    const status = async () => (await (await fetch(board.origin + "/api/board?" + board.query)).json()).status;
+    await board.post("/api/answer", { questionId: "Q1", choice: 0 });
+    const held = holdSend(session, "request timed out");
+    const sending = board.post("/api/submit", {});
+    try {
+        await held.started;
+        assert.equal((await status()).state, "sending");
+        assert.ok((await board.clear()).ok);
+        assert.equal((await status()).state, "idle");
+    } finally {
+        held.release();
+    }
+    assert.equal((await sending).status, 409);
+    assert.equal((await status()).state, "idle");
+});
+
+test("clear rejects a concurrent update and hides legacy clearSeq on every view", async () => {
+    const dir = await prepareBoardsDir();
+    await writeFile(join(dir, "legacy-clear.json"), JSON.stringify({ clearSeq: 12 }));
+    const board = await openBoard("legacy-clear");
+    const stream = await openSse(new URL(board.opened.url));
+    try {
+        assert.ok(await stream.readUntil(/event: agent/));
+        assert.doesNotMatch(stream.state.text, /clearSeq/);
+        assert.ok(!("clearSeq" in await board.get()));
+        const response = await fetch(board.origin + "/api/board?" + board.query);
+        assert.ok(!("clearSeq" in (await response.json()).board));
+        const [clear, update] = await Promise.all([board.clear(), board.update({ title: "lost" })]);
+        assert.ok(clear.ok);
+        assert.equal(update.ok, false);
+        assert.match(update.error, /消去/);
+    } finally {
+        stream.close();
+    }
+});
+
+test("onClose drains more than eight saves across a same-root reopen", async () => {
+    const board = await openBoard("many-saves");
+    await board.update({ title: "pass0" });
+    let pass = 0;
+    let reopening;
+    globalThis.__sudoBoardTestFs = {
+        async rename(real, src, dest) {
+            if (dest.endsWith("many-saves.json") && pass < 8) {
+                if (!pass) reopening = openBoard("many-saves");
+                await board.update({ title: "pass" + ++pass });
+            }
+            return real(src, dest);
+        },
+    };
+    try {
+        await waitFor(canvas.onClose(), "last save");
+        await reopening;
+        assert.equal(pass, 8);
+        assert.equal(JSON.parse(await readFile(join(await boardsDir(), "many-saves.json"), "utf8")).title, "pass8");
+    } finally {
+        delete globalThis.__sudoBoardTestFs;
+    }
+});
+
+test("onClose bounds continuous edits and saves the last edit accepted at the limit", async () => {
+    const board = await openBoard("continuous");
+    await board.update({ title: "pass0" });
+    let pass = 0;
+    const warnings = [];
+    const log = session.log;
+    session.log = (message, { level }) => {
+        if (level === "warning" && message.includes("onClose")) warnings.push(pass);
+    };
+    globalThis.__sudoBoardTestFs = {
+        async rename(real, src, dest) {
+            // Keep editing even during the final write. Stop a broken loop for cleanup.
+            if (dest.endsWith("continuous.json") && pass < 64) await board.update({ title: "pass" + ++pass });
+            return real(src, dest);
+        },
+    };
+    try {
+        await waitFor(canvas.onClose(), "bounded close");
+        assert.deepEqual(warnings, [32]);
+        assert.equal(pass, 33);
+        const saved = JSON.parse(await readFile(join(await boardsDir(), "continuous.json"), "utf8"));
+        assert.equal(saved.title, "pass32");
+    } finally {
+        session.log = log;
+        delete globalThis.__sudoBoardTestFs;
+        await canvas.onClose();
+    }
 });
 
 test("falls back to a plain prompt when the SDK rejects send options, but never sends twice after a timeout", async () => {
@@ -541,18 +705,14 @@ test("a person is told on the board when rewording dropped what they said", asyn
 test("the panel reports how well a drawing fits, and a too-wide one draws a warning", async () => {
     const board = await openBoard("fit");
     // Render results are only waited for while a panel is connected.
-    const watcher = new AbortController();
-    const events = await fetch(`${board.origin}/events?${board.query}`, { signal: watcher.signal });
+    const events = await openSse(new URL(board.opened.url));
     assert.equal(events.status, 200);
     // An assumption on W keeps the "nothing to judge" note out of these warnings.
     await board.update({ diagrams: [{ id: "W", kind: "S", mermaid: "flowchart TB\n  a" }], assumptions: [{ id: "A1", ref: "W", text: "社員だけが使う" }] });
     const send = async (mermaid, report) => {
         const pending = board.update({ diagrams: [{ id: "W", kind: "S", mermaid }] });
-        let rev;
-        for (let i = 0; i < 20 && rev === undefined; i += 1) {
-            rev = (await board.get()).diagrams.find((d) => d.id === "W" && d.mermaid === mermaid)?.rev;
-            if (rev === undefined) await sleep(5);
-        }
+        await events.readUntil({ test: (text) => text.includes(JSON.stringify(mermaid)) });
+        const rev = (await board.get()).diagrams.find((d) => d.id === "W" && d.mermaid === mermaid).rev;
         await board.post("/api/render-result", { id: "W", rev, ...report });
         return { rev, result: await pending };
     };
@@ -584,7 +744,7 @@ test("the panel reports how well a drawing fits, and a too-wide one draws a warn
         const asked = await board.update({ questions: [{ id: "Q1", ref: "W", text: "どこから申請しますか？", options: ["画面", "チャット"] }] });
         assert.deepEqual(asked.warnings, []);
     } finally {
-        watcher.abort();
+        events.close();
     }
 });
 
@@ -824,13 +984,13 @@ test("a confirmation that cannot be delivered is undone, without losing text tha
     assert.deepEqual((await board.get()).spec, draft, "text, status and version are restored");
 
     // While the confirmation is on its way, the agent posts a newer text. It must survive.
-    session.delayMs = 120;
+    const held = holdSend(session);
     const approving = board.post("/api/approve-spec", { rev: draft.rev });
-    await sleep(40);
+    await held.started;
     await board.update({ spec: { text: SPEC.replace("1 台ずつ", "1 セットずつ") } });
+    held.release();
     assert.equal((await approving).status, 409);
     session.failWith = null;
-    session.delayMs = 0;
     const state = await board.get();
     assert.ok(state.spec.text.includes("1 セットずつ"), "the newer text is kept");
     assert.equal(state.spec.status, "draft");
@@ -1025,19 +1185,20 @@ test("仕様を出す: a send that fails is undone; a second press while sending
     } finally {
         session.failWith = null;
     }
-    session.delayMs = 120;
+    const held = holdSend(session);
     try {
         const first = board.post("/api/request-spec", { jira: "ABC-6" });
-        await sleep(30);
+        await held.started;
         assert.equal((await board.post("/api/request-spec", { jira: "ABC-6" })).status, 409);
+        held.release();
         assert.equal((await first).status, 200);
     } finally {
-        session.delayMs = 0;
+        held.release();
     }
 });
 
 test("仕様を出す: after a restart only the agent's 生成不可 is shown again", async () => {
-    const dir = await boardsDir();
+    const dir = await prepareBoardsDir();
     const saved = (id, specRequest) => writeFile(join(dir, `${id}.json`), JSON.stringify({ boardId: id, title: id, specRequest }), "utf8");
     await saved("restart-requested", { state: "requested", by: "board", jira: "ABC-1", at: new Date().toISOString() });
     await saved("restart-board", { state: "unavailable", by: "board", reasons: ["x"], at: new Date().toISOString() });
@@ -1089,23 +1250,29 @@ test("the panel is told while the agent is at work, from turn events and from th
     session.emit("assistant.turn_start", { data: {} });
     session.emit("assistant.intent", { data: { intent: "前の作業" } });
     const first = await agentNow();
-    await sleep(5);
-    session.emit("assistant.turn_start", { data: {} });
+    const clock = Date.now;
+    Date.now = () => first.since + 1;
+    try {
+        session.emit("assistant.turn_start", { data: {} });
+    } finally {
+        Date.now = clock;
+    }
     const second = await agentNow();
     assert.deepEqual([second.intent, second.since], ["", first.since]);
     session.emit("session.idle");
 
     // A short turn that ends before the send itself returns is not left marked busy.
     await board.post("/api/answer", { questionId: "Q1", choice: 1 });
-    session.delayMs = 80;
+    const held = holdSend(session);
     try {
         const sending = board.post("/api/submit", {});
-        await sleep(20);
+        await held.started;
         assert.equal((await agentNow()).busy, true, "busy from the moment the send starts");
         session.emit("session.idle");
+        held.release();
         assert.equal((await sending).status, 200);
     } finally {
-        session.delayMs = 0;
+        held.release();
     }
     assert.equal((await agentNow()).busy, false);
 
@@ -1198,8 +1365,2042 @@ test("a personal or plugin copy finds the repository from root, else from the se
     }
 });
 
+// Run the same actions and synchronization helpers in each fresh extension process.
+const childSetup = `
+    import assert from "node:assert/strict";
+    await import(${JSON.stringify(EXTENSION_URL)});
+    const session = globalThis.__sudoBoardTestSession;
+    const canvas = session.canvases[0];
+    const action = (name) => canvas.actions.find((a) => a.name === name).handler;
+    const getBoard = (instanceId) => action("get_board")({ instanceId, input: {} });
+    const updateBoard = (instanceId, input) => action("update_board")({ instanceId, input });
+    const clearBoard = (instanceId) => action("clear_board")({ instanceId, input: {} });
+    const post = (url, path, body) => fetch(url.origin + path + "?" + url.searchParams, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    ${defer}
+    ${waitFor}
+    ${holdSend}
+    ${openSse}
+`;
+
+test("switching repositories isolates boards, tokens, SSE streams, and per-board state", async () => {
+    const scratch = await mkdtemp(join(tmpdir(), "sudo-board-isolation-"));
+    try {
+        const repoA = join(scratch, "repo-a");
+        const repoB = join(scratch, "repo-b");
+        const elsewhere = join(scratch, "elsewhere");
+        for (const dir of [join(repoA, ".git"), join(repoB, ".git"), elsewhere]) await mkdir(dir, { recursive: true });
+        const script = `
+            ${childSetup}
+            const repoA = ${JSON.stringify(repoA)};
+            const repoB = ${JSON.stringify(repoB)};
+            const out = {};
+
+            // 1. Open "demo" in Repo A, populate content, and verify same-repo reopen keeps token and SSE alive.
+            const openedA = await canvas.open({ instanceId: "inst-a", input: { boardId: "demo", title: "Repo A", root: repoA } });
+            const urlA = new URL(openedA.url);
+            await canvas.open({ instanceId: "inst-only-a", input: { boardId: "only-in-a", root: repoA } });
+            await updateBoard("inst-a", {
+                diagrams: [{ id: "S", kind: "S", mermaid: "flowchart TB\\n  a1 --> a2" }],
+                assumptions: [{ id: "A1", ref: "S", text: "A の仮定" }],
+                questions: [{ id: "Q1", ref: "S", text: "A の質問", options: ["A-1", "A-2"] }],
+            });
+            const sseA = await openSse(urlA);
+            out.sseAInitial = await sseA.readUntil(/Repo A/);
+            const reopenedA = await canvas.open({ instanceId: "inst-a-reopen", input: { boardId: "demo", root: repoA } });
+            out.sameRepoKeepsUrl = reopenedA.url === openedA.url;
+            out.sameRepoPostStatus = (await post(urlA, "/api/assumption", { id: "A1", status: "confirmed" })).status;
+            out.sameRepoSseReceived = await sseA.readUntil(/"status":"confirmed"/);
+            // Leave a non-idle status and repo-specific agentActivity on Repo A to verify neither carries over.
+            out.submitAStatus = (await post(urlA, "/api/submit", {})).status;
+            session.emit("assistant.turn_start", { data: {} });
+            session.emit("assistant.intent", { data: { intent: "repo-a/secret.ts を解析中" } });
+
+            // 2. Switch to Repo B with the same boardId ("demo"), and inspect initial status/agent BEFORE any updateBoard.
+            const openedB = await canvas.open({ instanceId: "inst-b", input: { boardId: "demo", title: "Repo B", root: repoB } });
+            const urlB = new URL(openedB.url);
+            out.tokenRotatedAB = urlB.searchParams.get("t") !== urlA.searchParams.get("t");
+            const initialBJson = await (await fetch(urlB.origin + "/api/board?" + urlB.searchParams.toString())).json();
+            out.initialBBoardStatus = initialBJson.status.state;
+            out.initialBAgent = initialBJson.agent;
+
+            await updateBoard("inst-b", {
+                diagrams: [{ id: "S", kind: "S", mermaid: "flowchart TB\\n  b1 --> b2" }],
+                assumptions: [{ id: "A1", ref: "S", text: "B の仮定" }],
+                questions: [{ id: "Q1", ref: "S", text: "B の質問", options: ["B-1", "B-2"] }],
+            });
+
+            // The old SSE connection must disconnect and must not receive any Repo B event.
+            out.sseAClosed = await sseA.waitClosed();
+            out.sseASawB = /Repo B|B の仮定|b1 --> b2/.test(sseA.state.text);
+
+            // The old URL (Repo A) must be refused on GET endpoints and all 7 POST endpoints, without affecting Repo B.
+            const oldRoot = await fetch(urlA.href);
+            const oldBoard = await fetch(urlA.origin + "/api/board?" + urlA.searchParams.toString());
+            const oldBoardText = await oldBoard.text();
+            const oldEvents = await fetch(urlA.origin + "/events?" + urlA.searchParams.toString());
+            await oldEvents.body?.cancel();
+            const oldPostEndpoints = [
+                ["answer", "/api/answer", { questionId: "Q1", choice: 0 }],
+                ["assumption", "/api/assumption", { id: "A1", status: "confirmed" }],
+                ["diagramCheck", "/api/diagram-check", { id: "S", ok: true, rev: 1 }],
+                ["renderResult", "/api/render-result", { id: "S", rev: 1, ok: true, fit: 0.9 }],
+                ["approveSpec", "/api/approve-spec", { rev: 1 }],
+                ["requestSpec", "/api/request-spec", { jira: "ABC-1" }],
+                ["submit", "/api/submit", { comment: "from A" }],
+            ];
+            const oldAStatuses = {
+                root: oldRoot.status,
+                board: oldBoard.status,
+                events: oldEvents.status,
+            };
+            for (const [key, path, body] of oldPostEndpoints) {
+                oldAStatuses[key] = (await post(urlA, path, body)).status;
+            }
+            out.oldAStatuses = oldAStatuses;
+            out.oldBoardLeakedB = /Repo B|B の仮定|b1 --> b2/.test(oldBoardText);
+
+            // The new URL (Repo B) returns B's untouched board.
+            const newBoardRes = await fetch(urlB.origin + "/api/board?" + urlB.searchParams.toString());
+            const newBoardJson = await newBoardRes.json();
+            out.newBStatus = newBoardRes.status;
+            out.newBTitle = newBoardJson.board.title;
+            out.newBMermaid = newBoardJson.board.diagrams[0]?.mermaid;
+            out.newBAnswer = newBoardJson.board.questions[0]?.answer;
+            out.newBAssumption = newBoardJson.board.assumptions[0]?.status;
+
+            // openedAt from Repo A ("only-in-a") must not carry over to Repo B.
+            const onlyInBUpdate = await updateBoard("only-in-a", {
+                questions: [{ id: "QB", text: "B で未オープン", options: ["はい", "いいえ"] }],
+            });
+            out.openedAtCleared = onlyInBUpdate.warnings.some((w) => w.includes("いまボードにつながっているパネルがありません"));
+
+            // 3. Reverse switch (B -> A): B's URL and SSE are invalidated, and A's saved board returns.
+            const sseB = await openSse(urlB);
+            out.sseBInitial = await sseB.readUntil(/Repo B/);
+            out.sseBAgentClean = await sseB.readUntil(/event: agent\\ndata: \\{"busy":false,"intent":"","since":null\\}/);
+            out.sseBLeakedAIntent = sseB.state.text.includes("repo-a/secret.ts");
+            const openedA2 = await canvas.open({ instanceId: "inst-a2", input: { boardId: "demo", root: repoA } });
+            const urlA2 = new URL(openedA2.url);
+            await updateBoard("inst-a2", { stage: { current: "U", note: "A に戻った" } });
+            out.sseBClosed = await sseB.waitClosed();
+            out.sseBSawA = /Repo A|A に戻った/.test(sseB.state.text);
+            out.tokenRotatedBA =
+                urlA2.searchParams.get("t") !== urlB.searchParams.get("t") &&
+                urlA2.searchParams.get("t") !== urlA.searchParams.get("t");
+            out.oldBGetStatus = (await fetch(urlB.origin + "/api/board?" + urlB.searchParams.toString())).status;
+            out.oldBPostStatus = (await post(urlB, "/api/answer", { questionId: "Q1", choice: 1 })).status;
+            out.firstAGetStatus = (await fetch(urlA.origin + "/api/board?" + urlA.searchParams.toString())).status;
+            const backARes = await fetch(urlA2.origin + "/api/board?" + urlA2.searchParams.toString());
+            const backAJson = await backARes.json();
+            out.backAStatus = backARes.status;
+            out.backATitle = backAJson.board.title;
+            out.backAMermaid = backAJson.board.diagrams[0]?.mermaid;
+            out.backAAssumption = backAJson.board.assumptions[0]?.status;
+
+            await canvas.onClose();
+            console.log(JSON.stringify(out));
+            process.exit(0);
+        `;
+        const env = { ...process.env, SUDO_BOARD_DATA_DIR: join(scratch, "data"), SUDO_BOARD_PANEL_GRACE_MS: "60000" };
+        delete env.SUDO_BOARD_PROJECT_ROOT;
+        const { stdout } = await promisify(execFile)(process.execPath, ["--import", REGISTER_STUB_URL, "--input-type=module", "-e", script], { env, cwd: elsewhere });
+        const out = JSON.parse(stdout.trim().split("\n").at(-1));
+
+        assert.equal(out.sseAInitial, true);
+        assert.equal(out.sameRepoKeepsUrl, true, "reopening the same repository must not rotate the token");
+        assert.equal(out.sameRepoPostStatus, 200);
+        assert.equal(out.sameRepoSseReceived, true, "reopening the same repository must not drop existing SSE clients");
+        assert.equal(out.submitAStatus, 200);
+
+        assert.equal(out.tokenRotatedAB, true, "switching repositories rotates the token");
+        assert.equal(out.initialBBoardStatus, "idle", "per-board status must be cleared immediately on switch, before any updateBoard");
+        assert.deepEqual(out.initialBAgent, { busy: false, intent: "", since: null }, "agentActivity must reset on repository switch");
+        assert.equal(out.sseAClosed, true, "old SSE clients are disconnected on repository switch");
+        assert.equal(out.sseASawB, false, "old SSE clients never receive events from the new repository");
+        assert.deepEqual(out.oldAStatuses, {
+            root: 403,
+            board: 403,
+            events: 403,
+            answer: 403,
+            assumption: 403,
+            diagramCheck: 403,
+            renderResult: 403,
+            approveSpec: 403,
+            requestSpec: 403,
+            submit: 403,
+        });
+        assert.equal(out.oldBoardLeakedB, false);
+
+        assert.equal(out.newBStatus, 200);
+        assert.equal(out.newBTitle, "Repo B");
+        assert.equal(out.newBMermaid, "flowchart TB\n  b1 --> b2");
+        assert.equal(out.newBAnswer, null, "refused POST from Repo A must not mutate Repo B");
+        assert.equal(out.newBAssumption, "hypothesis", "refused POST from Repo A must not mutate Repo B");
+        assert.equal(out.openedAtCleared, true, "openedAt must not carry over across repositories");
+
+        assert.equal(out.sseBInitial, true);
+        assert.equal(out.sseBAgentClean, true, "SSE initial agent event in the new repository must not carry over old activity");
+        assert.equal(out.sseBLeakedAIntent, false);
+        assert.equal(out.sseBClosed, true, "switching back B -> A disconnects B's SSE clients");
+        assert.equal(out.sseBSawA, false, "B's SSE clients never receive events after switching back to A");
+        assert.equal(out.tokenRotatedBA, true, "switching back B -> A issues a fresh token");
+        assert.equal(out.oldBGetStatus, 403);
+        assert.equal(out.oldBPostStatus, 403);
+        assert.equal(out.firstAGetStatus, 403, "an invalidated token from an earlier visit to A stays invalid");
+        assert.equal(out.backAStatus, 200);
+        assert.equal(out.backATitle, "Repo A");
+        assert.equal(out.backAMermaid, "flowchart TB\n  a1 --> a2");
+        assert.equal(out.backAAssumption, "confirmed");
+    } finally {
+        await rm(scratch, { recursive: true, force: true });
+    }
+});
+
+test("switching repositories cancels render waits and isolates in-flight async operations and concurrent opens", async () => {
+    const scratch = await mkdtemp(join(tmpdir(), "sudo-board-isolation-async-"));
+    try {
+        const repoA = join(scratch, "repo-a");
+        const repoB = join(scratch, "repo-b");
+        const elsewhere = join(scratch, "elsewhere");
+        for (const dir of [join(repoA, ".git"), join(repoB, ".git"), elsewhere]) await mkdir(dir, { recursive: true });
+        const script = `
+            import { request } from "node:http";
+            import { readFile, readdir } from "node:fs/promises";
+            import { basename, join } from "node:path";
+            ${childSetup}
+            const repoA = ${JSON.stringify(repoA)};
+            const repoB = ${JSON.stringify(repoB)};
+            const dataDir = ${JSON.stringify(join(scratch, "data"))};
+            const specText = ${JSON.stringify(SPEC)};
+            const out = {};
+
+            // 1. In-flight render waiter and slow HTTP POST body reading across A -> B switch (deterministic).
+            const openedA = await canvas.open({ instanceId: "inst-a", input: { boardId: "demo", title: "Repo A", root: repoA } });
+            const urlA = new URL(openedA.url);
+            await updateBoard("inst-a", {
+                diagrams: [{ id: "S", kind: "S", mermaid: "flowchart TB\\n  a1 --> a2" }],
+                assumptions: [{ id: "A1", ref: "S", text: "A の仮定" }],
+                questions: [{ id: "Q1", ref: "S", text: "A の質問", options: ["A-1", "A-2"] }],
+                spec: { text: specText },
+            });
+            await post(urlA, "/api/assumption", { id: "A1", status: "confirmed" });
+            // Persist a second board on Repo A via a setup instanceId, so "cold" can later do a real cold read.
+            await canvas.open({ instanceId: "setup-cold", input: { boardId: "cold", title: "Cold A", root: repoA } });
+            await updateBoard("setup-cold", { diagrams: [{ id: "S", kind: "S", mermaid: "flowchart TB\\n  c1 --> c2" }] });
+
+            const sseA = await openSse(urlA);
+            await sseA.readUntil(/"boardId":"demo"/);
+
+            // Prevent the normal render timeout from impersonating cancellation.
+            const schedule = globalThis.setTimeout;
+            let renderTimer;
+            globalThis.setTimeout = (fn, ms, ...args) => {
+                if (ms === 2500) return renderTimer = { held: true };
+                return schedule(fn, ms, ...args);
+            };
+            const pendingRender = updateBoard("inst-a", {
+                diagrams: [{ id: "S2", kind: "S", mermaid: "flowchart TB\\n  r1 --> r2" }],
+            });
+            // Wait until the panel's SSE receives S2, proving waitForRender is registered.
+            out.renderEventSeen = await sseA.readUntil(/"id":"S2"/);
+            globalThis.setTimeout = schedule;
+            assert.ok(renderTimer?.held);
+
+            const paths = ["answer", "assumption", "diagram-check", "render-result", "approve-spec", "request-spec", "submit"];
+            async function pausePosts(url) {
+                return Promise.all(paths.map(async path => {
+                    const ready = defer();
+                    const done = defer();
+                    const req = request(url.origin + "/api/" + path + "?" + url.searchParams, {
+                        method: "POST", headers: { "content-type": "application/json", expect: "100-continue" },
+                    }, async res => {
+                        let text = "";
+                        for await (const chunk of res) text += chunk;
+                        done.resolve({ status: res.statusCode, text });
+                    });
+                    req.on("error", error => { ready.reject(error); done.resolve({ status: 0, text: error.message }); });
+                    req.once("continue", ready.resolve);
+                    req.flushHeaders();
+                    await waitFor(ready.promise, path + " continue");
+                    req.write('{"questionId":"Q1"');
+                    return () => {
+                        req.end(',"choice":0,"id":"A1","status":"confirmed","rev":1,"jira":"ABC-1","comment":"old"}');
+                        return waitFor(done.promise, path + " response");
+                    };
+                }));
+            }
+            const slow = await pausePosts(urlA);
+
+            // Observe render-wait cancellation independently of Repo B open completion (and of
+            // Repo A file flush time) by pausing Repo B's instances.json load during the switch.
+            const bInstReadStarted = defer();
+            const releaseBInstRead = defer();
+            globalThis.__sudoBoardTestFs = {
+                readFile: async (realReadFile, file, ...rest) => {
+                    if (basename(String(file)) === "instances.json" && String(file).includes("repo-b-")) {
+                        delete globalThis.__sudoBoardTestFs;
+                        bInstReadStarted.resolve();
+                        await releaseBInstRead.promise;
+                    }
+                    return realReadFile(file, ...rest);
+                },
+            };
+            let openBDone = false;
+            const openingB = canvas.open({ instanceId: "inst-b", input: { boardId: "demo", title: "Repo B", root: repoB } }).then((res) => {
+                openBDone = true;
+                return res;
+            });
+            await waitFor(bInstReadStarted.promise, "repo B instances.json read");
+            const renderResult = await waitFor(pendingRender, "render wait cancellation");
+            out.renderResolvedBeforeOpenBDone = !openBDone;
+            out.renderResult = renderResult;
+            out.openBStillPendingAtInstRead = !openBDone;
+            releaseBInstRead.resolve();
+            const openedB = await openingB;
+            const urlB = new URL(openedB.url);
+
+            const responses = await Promise.all(slow.map(finish => finish()));
+            for (const res of responses) assert.equal(res.status, 403);
+            const [slowRes] = responses;
+            out.slowPostStatus = slowRes.status;
+            out.slowPostBody = JSON.parse(slowRes.text);
+            sseA.close();
+
+            await updateBoard("inst-b", {
+                diagrams: [{ id: "S", kind: "S", mermaid: "flowchart TB\\n  b1 --> b2" }],
+                questions: [{ id: "Q1", ref: "S", text: "B の質問", options: ["B-1", "B-2"] }],
+            });
+            const boardBAfterSlow = await (await fetch(urlB.origin + "/api/board?" + urlB.searchParams.toString())).json();
+            out.boardBAnswerAfterSlow = boardBAfterSlow.board.questions[0]?.answer;
+
+            await updateBoard("inst-b", { spec: { text: specText } });
+            const old = await pausePosts(urlB);
+            const calls = session.calls;
+            assert.ok((await clearBoard("inst-b")).ok);
+            await updateBoard("inst-b", {
+                questions: [{ id: "Q1", text: "replacement", options: ["yes"] }],
+                assumptions: [{ id: "A1", text: "replacement" }],
+                spec: { text: specText + " replacement" },
+            });
+            for (const finish of old) {
+                const res = await finish();
+                assert.equal(res.status, 409);
+                assert.match(JSON.parse(res.text).message, /消去/);
+            }
+            const fresh = await getBoard("inst-b");
+            assert.equal(fresh.spec.rev, 1);
+            assert.equal(fresh.spec.status, "draft");
+            assert.equal(fresh.questions[0].answer, null);
+            assert.equal(session.calls, calls);
+
+            // 2. Deterministic in-flight submit (sendingBoards) across B -> A switch must not block A or overwrite A.
+            const sendStarted = defer();
+            const releaseSend = defer();
+            session.onSend = async () => {
+                session.onSend = null;
+                sendStarted.resolve();
+                await releaseSend.promise;
+            };
+            const staleSubmitPromise = post(urlB, "/api/submit", { comment: "stale B" });
+            await waitFor(sendStarted.promise, "stale submit start");
+
+            const openedA2 = await canvas.open({ instanceId: "inst-a2", input: { boardId: "demo", root: repoA } });
+            const urlA2 = new URL(openedA2.url);
+            const submitARes = await post(urlA2, "/api/submit", { comment: "from A" });
+            releaseSend.resolve();
+            const staleSubmitRes = await staleSubmitPromise;
+            out.staleSubmitStatus = staleSubmitRes.status;
+            out.submitAStatus = submitARes.status;
+            const boardAAfterSubmit = await (await fetch(urlA2.origin + "/api/board?" + urlA2.searchParams.toString())).json();
+            out.boardATitleAfterSubmit = boardAAfterSubmit.board.title;
+
+            // 3. Deterministic cold board read in flight on Repo A must not populate Repo B's cache.
+            const coldReadStarted = defer();
+            const releaseColdRead = defer();
+            globalThis.__sudoBoardTestFs = {
+                readFile: async (realReadFile, file, ...rest) => {
+                    if (basename(String(file)) === "cold.json") {
+                        delete globalThis.__sudoBoardTestFs;
+                        coldReadStarted.resolve();
+                        await releaseColdRead.promise;
+                    }
+                    return realReadFile(file, ...rest);
+                },
+            };
+            const racingColdRead = getBoard("cold").then(() => "ok", (error) => error.message);
+            await waitFor(coldReadStarted.promise, "cold board read start");
+            const openedColdB = await canvas.open({ instanceId: "cold-b", input: { boardId: "cold", title: "Cold B", root: repoB } });
+            releaseColdRead.resolve();
+            out.racingColdReadResult = await racingColdRead;
+            const coldUrlB = new URL(openedColdB.url);
+            const coldBJson = await (await fetch(coldUrlB.origin + "/api/board?" + coldUrlB.searchParams.toString())).json();
+            out.coldBTitle = coldBJson.board.title;
+            out.coldBDiagrams = coldBJson.board.diagrams.length;
+
+            // 4. Concurrent opens: same-repo opens share one token; cross-repo opens invalidate the earlier URL.
+            const [same1, same2] = await Promise.all([
+                canvas.open({ instanceId: "same-1", input: { boardId: "conc", title: "Same A", root: repoA } }),
+                canvas.open({ instanceId: "same-2", input: { boardId: "conc", title: "Same A", root: repoA } }),
+            ]);
+            out.concurrentSameUrl = same1.url === same2.url;
+            const sameUrl = new URL(same1.url);
+            out.concurrentSameStatus = (await fetch(sameUrl.origin + "/api/board?" + sameUrl.searchParams.toString())).status;
+
+            const [crossB, crossA] = await Promise.all([
+                canvas.open({ instanceId: "cross-b", input: { boardId: "cross", title: "Cross B", root: repoB } }),
+                canvas.open({ instanceId: "cross-a", input: { boardId: "cross", title: "Cross A", root: repoA } }),
+            ]);
+            const crossUrlB = new URL(crossB.url);
+            const crossUrlA = new URL(crossA.url);
+            out.concurrentCrossDifferent = crossB.url !== crossA.url;
+            out.concurrentCrossFirstStatus = (await fetch(crossUrlB.origin + "/api/board?" + crossUrlB.searchParams.toString())).status;
+            const crossSecondRes = await fetch(crossUrlA.origin + "/api/board?" + crossUrlA.searchParams.toString());
+            const crossSecondJson = await crossSecondRes.json();
+            out.concurrentCrossSecondStatus = crossSecondRes.status;
+            out.concurrentCrossSecondTitle = crossSecondJson.board.title;
+
+            await canvas.onClose();
+            const dirs = await readdir(dataDir);
+            const diskTitles = {};
+            for (const name of dirs) {
+                if (name === "_unknown-repository") continue;
+                try {
+                    const project = JSON.parse(await readFile(join(dataDir, name, "project.json"), "utf8"));
+                    const demo = JSON.parse(await readFile(join(dataDir, name, "boards", "demo.json"), "utf8"));
+                    diskTitles[project.root] = demo.title;
+                } catch {}
+            }
+            out.diskTitles = diskTitles;
+
+            console.log(JSON.stringify(out));
+            process.exit(0);
+        `;
+        const env = { ...process.env, SUDO_BOARD_DATA_DIR: join(scratch, "data"), SUDO_BOARD_PANEL_GRACE_MS: "0" };
+        delete env.SUDO_BOARD_PROJECT_ROOT;
+        const { stdout } = await promisify(execFile)(process.execPath, ["--import", REGISTER_STUB_URL, "--input-type=module", "-e", script], { env, cwd: elsewhere });
+        const out = JSON.parse(stdout.trim().split("\n").at(-1));
+
+        // Immediate cancellation of render wait is checked independently of Repo B open completion.
+        assert.equal(out.renderEventSeen, true, "test must wait until render waiter is registered before switching");
+        assert.equal(out.renderResolvedBeforeOpenBDone, true, "render waiter must cancel immediately on switch before Repo B open finishes");
+        assert.equal(out.openBStillPendingAtInstRead, true);
+        assert.deepEqual(
+            out.renderResult,
+            { ok: false, error: "リポジトリが切り替わりました。sudo-board を開き直してください。" },
+            "an update_board whose render wait was interrupted by a switch must return ok: false with no old board data",
+        );
+
+        assert.equal(out.slowPostStatus, 403, "an in-flight POST whose body completes after switch must be refused");
+        assert.equal(out.slowPostBody.ok, false);
+        assert.match(out.slowPostBody.message, /リポジトリが切り替わりました/, "refusal must come from post-readBody generation check");
+        assert.equal(out.boardBAnswerAfterSlow, null, "stale in-flight POST must not affect Repo B");
+
+        assert.equal(out.staleSubmitStatus, 403, "a submit in flight across a repository switch must be refused");
+        assert.equal(out.submitAStatus, 200, "sendingBoards from the old repository must not block the new one");
+        assert.equal(out.boardATitleAfterSubmit, "Repo A");
+
+        assert.match(out.racingColdReadResult, /リポジトリが切り替わりました/, "in-flight cold read must be rejected on switch");
+        assert.equal(out.coldBTitle, "Cold B", "an old loading promise must not populate the new repository's cache");
+        assert.equal(out.coldBDiagrams, 0);
+
+        assert.equal(out.concurrentSameUrl, true, "concurrent opens for the same repository must not invalidate each other");
+        assert.equal(out.concurrentSameStatus, 200);
+        assert.equal(out.concurrentCrossDifferent, true);
+        assert.equal(out.concurrentCrossFirstStatus, 403);
+        assert.equal(out.concurrentCrossSecondStatus, 200);
+        assert.equal(out.concurrentCrossSecondTitle, "Cross A");
+
+        assert.equal(out.diskTitles[await realpath(repoA)], "Repo A");
+        assert.equal(out.diskTitles[await realpath(repoB)], "Repo B");
+    } finally {
+        await rm(scratch, { recursive: true, force: true });
+    }
+});
+
+test("stale instanceIds from a previous repository are rejected until reopened in the current generation", async () => {
+    const scratch = await mkdtemp(join(tmpdir(), "sudo-board-stale-instance-"));
+    try {
+        const repoA = join(scratch, "repo-a");
+        const repoB = join(scratch, "repo-b");
+        const elsewhere = join(scratch, "elsewhere");
+        const isolatedDataDir = join(scratch, "data");
+        for (const dir of [join(repoA, ".git"), join(repoB, ".git"), elsewhere]) await mkdir(dir, { recursive: true });
+        const script = `
+            ${childSetup}
+            const repoA = ${JSON.stringify(repoA)};
+            const repoB = ${JSON.stringify(repoB)};
+            const out = {};
+
+            // 1. Open Repo A with instanceId === boardId ("demo"), plus an unregistered ad-hoc instanceId.
+            await canvas.open({ instanceId: "demo", input: { boardId: "demo", title: "Repo A", root: repoA } });
+            await updateBoard("demo", { decisions: [{ id: "KA1", text: "A の決定", confidence: "confirmed" }] });
+            out.adHocBeforeSwitch = (await updateBoard("ad-hoc", { title: "AdHoc A" })).ok;
+
+            // Pause the last root check while all three actions start on A.
+            const rootRead = defer(), release = defer();
+            globalThis.__sudoBoardTestFs = {
+                async realpath(real, path) {
+                    const value = await real(path);
+                    if (value === ${JSON.stringify(await realpath(repoA))}) {
+                        rootRead.resolve();
+                        await release.promise;
+                    }
+                    return value;
+                },
+            };
+            const switching = canvas.open({ instanceId: "inst-b", input: { boardId: "demo", title: "Repo B", root: repoB } });
+            await waitFor(rootRead.promise, "previous root");
+            const reading = assert.rejects(getBoard("demo"), /切り替わり/);
+            const clearing = clearBoard("demo");
+            const updating = updateBoard("demo", { title: "wrong" });
+            release.resolve();
+            await Promise.all([switching, reading]);
+            assert.equal((await clearing).ok, false);
+            assert.equal((await updating).ok, false);
+            assert.equal((await clearBoard(undefined)).ok, false);
+            delete globalThis.__sudoBoardTestFs;
+            await updateBoard("inst-b", { decisions: [{ id: "KB1", text: "B の決定", confidence: "confirmed" }] });
+
+            // 3. Stale instanceId "demo" (and "ad-hoc") from Repo A must be refused by all three actions.
+            out.staleGet = await getBoard("demo").then(() => "ok", (error) => error.message);
+            out.staleUpdate = await updateBoard("demo", { title: "Hijacked" });
+            out.staleClear = await clearBoard("demo");
+            out.staleAdHocGet = await getBoard("ad-hoc").then(() => "ok", (error) => error.message);
+
+            const bAfterStale = await getBoard("inst-b");
+            out.bTitleAfterStale = bAfterStale.title;
+            out.bDecisionsAfterStale = bAfterStale.decisions.map((d) => d.id);
+
+            // 4. Reopening "demo" in the current generation (Repo B) restores access to all three actions.
+            await canvas.open({ instanceId: "demo", input: { boardId: "demo", root: repoB } });
+            out.reopenedGetTitle = (await getBoard("demo")).title;
+            out.reopenedUpdateOk = (await updateBoard("demo", { title: "Repo B Reopened" })).ok;
+            out.reopenedClearOk = (await clearBoard("demo")).ok;
+
+            // 5. Switch back B -> A via "inst-a2": old "demo" (even though persisted in A) stays rejected until reopened.
+            await canvas.open({ instanceId: "inst-a2", input: { boardId: "demo", root: repoA } });
+            out.backAStaleDemoGet = await getBoard("demo").then(() => "ok", (error) => error.message);
+            out.backAStaleInstBUpdate = await updateBoard("inst-b", { title: "Hijacked A" });
+            out.backAValid = (await getBoard("inst-a2")).decisions.map((d) => d.id);
+
+            await canvas.onClose();
+            console.log(JSON.stringify(out));
+            process.exit(0);
+        `;
+        const env = { ...process.env, SUDO_BOARD_DATA_DIR: isolatedDataDir, SUDO_BOARD_PANEL_GRACE_MS: "0" };
+        delete env.SUDO_BOARD_PROJECT_ROOT;
+        const { stdout } = await promisify(execFile)(process.execPath, ["--import", REGISTER_STUB_URL, "--input-type=module", "-e", script], { env, cwd: elsewhere });
+        const out = JSON.parse(stdout.trim().split("\n").at(-1));
+
+        assert.equal(out.adHocBeforeSwitch, true);
+        assert.match(out.staleGet, /リポジトリが切り替わりました/);
+        assert.equal(out.staleUpdate.ok, false);
+        assert.match(out.staleUpdate.error, /リポジトリが切り替わりました/);
+        assert.equal(out.staleClear.ok, false);
+        assert.match(out.staleClear.error, /リポジトリが切り替わりました/);
+        assert.match(out.staleAdHocGet, /リポジトリが切り替わりました/);
+        assert.equal(out.bTitleAfterStale, "Repo B", "rejected actions must not modify Repo B's board");
+        assert.deepEqual(out.bDecisionsAfterStale, ["KB1"], "rejected clear_board must not wipe Repo B's board");
+
+        assert.equal(out.reopenedGetTitle, "Repo B");
+        assert.equal(out.reopenedUpdateOk, true);
+        assert.equal(out.reopenedClearOk, true);
+
+        assert.match(out.backAStaleDemoGet, /リポジトリが切り替わりました/, "an invalidated instanceId stays rejected after B -> A until reopened");
+        assert.equal(out.backAStaleInstBUpdate.ok, false);
+        assert.deepEqual(out.backAValid, ["KA1"]);
+
+        // 6. A fresh process opening Repo A still restores persisted instanceIds from Repo A's instances.json.
+        const restoreScript = `
+            ${childSetup}
+            await canvas.open({ instanceId: "fresh-open", input: { boardId: "other", root: ${JSON.stringify(repoA)} } });
+            const restored = await getBoard("inst-a2");
+            console.log(JSON.stringify({ title: restored.title, decisions: restored.decisions.map((d) => d.id) }));
+            process.exit(0);
+        `;
+        const { stdout: restoreStdout } = await promisify(execFile)(process.execPath, ["--import", REGISTER_STUB_URL, "--input-type=module", "-e", restoreScript], { env, cwd: elsewhere });
+        assert.deepEqual(JSON.parse(restoreStdout.trim().split("\n").at(-1)), { title: "Repo A", decisions: ["KA1"] });
+    } finally {
+        await rm(scratch, { recursive: true, force: true });
+    }
+});
+
+test("onClose re-checks current board reference against clear_board and flushes completely before repository switches", async () => {
+    const scratch = await mkdtemp(join(tmpdir(), "sudo-board-flush-race-"));
+    try {
+        const repoA = join(scratch, "repo-a");
+        const repoB = join(scratch, "repo-b");
+        const elsewhere = join(scratch, "elsewhere");
+        for (const dir of [join(repoA, ".git"), join(repoB, ".git"), elsewhere]) await mkdir(dir, { recursive: true });
+
+        // Part A (P1-2): Single-repo onClose waiting on an in-flight write must not resurrect a board cleared meanwhile.
+        const singleRepoDataDir = join(scratch, "data-single");
+        const singleScript = `
+            import { readFile, readdir } from "node:fs/promises";
+            import { basename, join } from "node:path";
+            ${childSetup}
+            const dataDir = ${JSON.stringify(singleRepoDataDir)};
+
+            await canvas.open({ instanceId: "inst-b1", input: { boardId: "b", title: "Single" } });
+            await canvas.onClose();
+
+            const instWriteStarted = defer();
+            const releaseInstWrite = defer();
+            const clearSaved = defer();
+            let instHeld = false;
+            const firstSave = defer();
+            globalThis.__sudoBoardTestFs = {
+                writeFile: async (realWriteFile, file, ...rest) => {
+                    if (!instHeld && basename(String(file)).startsWith("instances.json.")) {
+                        instHeld = true;
+                        instWriteStarted.resolve();
+                        await releaseInstWrite.promise;
+                    }
+                    return realWriteFile(file, ...rest);
+                },
+                rename: async (realRename, src, dest) => {
+                    const res = await realRename(src, dest);
+                    if (basename(String(dest)) === "b.json") {
+                        const board = JSON.parse(await readFile(dest, "utf8"));
+                        if (board.revision === 1) firstSave.resolve();
+                        if (board.revision === 2) clearSaved.resolve();
+                    }
+                    return res;
+                },
+            };
+
+            await canvas.open({ instanceId: "inst-b2", input: { boardId: "b" } });
+            await waitFor(instWriteStarted.promise, "instances.json write start");
+            await updateBoard("inst-b1", { decisions: [{ id: "K1", text: "消去前の決定", confidence: "confirmed" }] });
+
+            const closing = canvas.onClose();
+            await waitFor(firstSave.promise, "first board save");
+            await clearBoard("inst-b1");
+            await waitFor(clearSaved.promise, "clear_board save");
+
+            const [projectFolder] = (await readdir(dataDir)).filter((name) => /-[0-9a-f]{8}$/.test(name));
+            const boardPath = join(dataDir, projectFolder, "boards", "b.json");
+            const afterClear = JSON.parse(await readFile(boardPath, "utf8"));
+
+            releaseInstWrite.resolve();
+            await closing;
+            delete globalThis.__sudoBoardTestFs;
+
+            const afterClose = JSON.parse(await readFile(boardPath, "utf8"));
+            console.log(JSON.stringify({
+                afterClear: { revision: afterClear.revision, decisions: afterClear.decisions.length },
+                afterClose: { revision: afterClose.revision, decisions: afterClose.decisions.length },
+            }));
+            process.exit(0);
+        `;
+        const singleEnv = { ...process.env, SUDO_BOARD_DATA_DIR: singleRepoDataDir, SUDO_BOARD_PROJECT_ROOT: repoA, SUDO_BOARD_PANEL_GRACE_MS: "0" };
+        const { stdout: singleStdout } = await promisify(execFile)(process.execPath, ["--import", REGISTER_STUB_URL, "--input-type=module", "-e", singleScript], { env: singleEnv, cwd: elsewhere });
+        const singleOut = JSON.parse(singleStdout.trim().split("\n").at(-1));
+        assert.deepEqual(singleOut.afterClear, { revision: 2, decisions: 0 });
+        assert.deepEqual(singleOut.afterClose, { revision: 2, decisions: 0 }, "onClose must not overwrite a cleared board with a stale reference");
+
+        // Part B (P2-5 / P2-6): Full onClose flush of multiple dirty boards must complete before A -> B -> A switches or reads b3.
+        const multiRepoDataDir = join(scratch, "data-multi");
+        const multiScript = `
+            import { basename } from "node:path";
+            ${childSetup}
+            const repoA = ${JSON.stringify(repoA)};
+            const repoB = ${JSON.stringify(repoB)};
+
+            await canvas.open({ instanceId: "inst-1", input: { boardId: "b1", title: "B1", root: repoA } });
+            await canvas.open({ instanceId: "inst-2", input: { boardId: "b2", title: "B2", root: repoA } });
+            await canvas.open({ instanceId: "inst-3", input: { boardId: "b3", title: "B3", root: repoA } });
+            await canvas.onClose();
+
+            const b1Started = defer();
+            const releaseB1 = defer();
+            const b2Started = defer();
+            const releaseB2 = defer();
+            const b3Started = defer();
+            const releaseB3 = defer();
+            const events = [];
+            let b1Held = false;
+            let b2Held = false;
+            let b3Held = false;
+            let b3Saved = false;
+            let switchQueued = false;
+            globalThis.__sudoBoardTestFs = {
+                realpath(real, path) {
+                    if (switchQueued) events.push("switch:root");
+                    return real(path);
+                },
+                writeFile: async (realWriteFile, file, ...rest) => {
+                    const name = basename(String(file));
+                    if (!b1Held && name.startsWith("b1.json.")) {
+                        b1Held = true;
+                        events.push("b1:write-start");
+                        b1Started.resolve();
+                        await releaseB1.promise;
+                    } else if (!b2Held && name.startsWith("b2.json.")) {
+                        b2Held = true;
+                        events.push("b2:write-start");
+                        b2Started.resolve();
+                        await releaseB2.promise;
+                    } else if (!b3Held && name.startsWith("b3.json.")) {
+                        b3Held = true;
+                        events.push("b3:write-start");
+                        b3Started.resolve();
+                        await releaseB3.promise;
+                    }
+                    return realWriteFile(file, ...rest);
+                },
+                rename: async (realRename, src, dest) => {
+                    const res = await realRename(src, dest);
+                    const name = basename(String(dest));
+                    if (name === "b1.json") events.push("b1:saved");
+                    else if (name === "b2.json") events.push("b2:saved");
+                    else if (name === "b3.json") {
+                        b3Saved = true;
+                        events.push("b3:saved");
+                    }
+                    return res;
+                },
+                readFile: async (realReadFile, file, ...rest) => {
+                    if (switchQueued && basename(String(file)) === "b3.json") {
+                        events.push(String(file).includes("repo-b-") ? "b3-b:read" : "b3-a:read");
+                    }
+                    return realReadFile(file, ...rest);
+                },
+            };
+
+            await updateBoard("inst-1", { decisions: [{ id: "K1", text: "D1", confidence: "confirmed" }] });
+            await updateBoard("inst-2", { decisions: [{ id: "K2", text: "D2", confidence: "confirmed" }] });
+            await updateBoard("inst-3", { decisions: [{ id: "K3", text: "D3", confidence: "confirmed" }] });
+
+            const closing = canvas.onClose();
+            await waitFor(b1Started.promise, "b1 write start");
+
+            let reopenASawB3Saved = null;
+            switchQueued = true;
+            const switchB = canvas.open({ instanceId: "inst-b", input: { boardId: "b3", title: "B3 in B", root: repoB } });
+            const switchA = canvas.open({ instanceId: "inst-a-back", input: { boardId: "b3", root: repoA } }).then((res) => {
+                reopenASawB3Saved = b3Saved;
+                return res;
+            });
+
+            releaseB1.resolve();
+            await waitFor(b2Started.promise, "b2 write start");
+            releaseB2.resolve();
+            await waitFor(b3Started.promise, "b3 write start");
+            releaseB3.resolve();
+            await Promise.all([closing, switchB, switchA]);
+            delete globalThis.__sudoBoardTestFs;
+
+            const backB3 = await getBoard("inst-a-back");
+            await canvas.onClose();
+            console.log(JSON.stringify({
+                reopenASawB3Saved,
+                events,
+                b3Decisions: backB3.decisions.map((d) => d.id),
+            }));
+            process.exit(0);
+        `;
+        const multiEnv = { ...process.env, SUDO_BOARD_DATA_DIR: multiRepoDataDir, SUDO_BOARD_PANEL_GRACE_MS: "0" };
+        delete multiEnv.SUDO_BOARD_PROJECT_ROOT;
+        const { stdout: multiStdout } = await promisify(execFile)(process.execPath, ["--import", REGISTER_STUB_URL, "--input-type=module", "-e", multiScript], { env: multiEnv, cwd: elsewhere });
+        const multiOut = JSON.parse(multiStdout.trim().split("\n").at(-1));
+        const switchAt = multiOut.events.indexOf("switch:root");
+        for (const id of ["b1", "b2", "b3"]) {
+            const saved = multiOut.events.indexOf(id + ":saved");
+            assert.ok(saved >= 0 && saved < switchAt, JSON.stringify(multiOut.events));
+        }
+        assert.equal(multiOut.reopenASawB3Saved, true);
+        const b3SavedAt = multiOut.events.indexOf("b3:saved");
+        const b3ReadBAt = multiOut.events.indexOf("b3-b:read");
+        const b3ReadAAt = multiOut.events.indexOf("b3-a:read");
+        assert.ok(b3SavedAt >= 0 && b3ReadBAt > b3SavedAt && b3ReadAAt > b3SavedAt, `expected b3:saved before subsequent b3 reads: ${JSON.stringify(multiOut.events)}`);
+        assert.deepEqual(multiOut.b3Decisions, ["K3"], "reopening A must read the flushed decisions of the last dirty board");
+    } finally {
+        await rm(scratch, { recursive: true, force: true });
+    }
+});
+
+test("in-flight approve-spec failure and submit success persist to the originating repository across a switch", async () => {
+    const scratch = await mkdtemp(join(tmpdir(), "sudo-board-send-switch-"));
+    try {
+        const repoA = join(scratch, "repo-a");
+        const repoB = join(scratch, "repo-b");
+        const elsewhere = join(scratch, "elsewhere");
+        const specRelPath = ".github/specs/ABC-1/spec.md";
+        for (const dir of [join(repoA, ".git"), join(repoA, ".github", "specs", "ABC-1"), join(repoB, ".git"), elsewhere]) await mkdir(dir, { recursive: true });
+        await writeFile(join(repoA, ".github", "specs", "ABC-1", "spec.md"), SPEC, "utf8");
+        const script = `
+            ${childSetup}
+            const repoA = ${JSON.stringify(repoA)};
+            const repoB = ${JSON.stringify(repoB)};
+            const specRelPath = ${JSON.stringify(specRelPath)};
+            const out = {};
+
+            // Part A (P1-3): approve-spec fails after A -> B switch; Repo A must roll back to draft so retry works.
+            const openedA1 = await canvas.open({ instanceId: "inst-a1", input: { boardId: "spec-demo", title: "Spec A", root: repoA } });
+            const urlA1 = new URL(openedA1.url);
+            await updateBoard("inst-a1", { spec: { path: specRelPath } });
+            const draftRev = (await getBoard("inst-a1")).spec.rev;
+
+            const approveStarted = defer();
+            const approveRelease = defer();
+            session.onSend = async () => {
+                session.onSend = null;
+                approveStarted.resolve();
+                await approveRelease.promise;
+                throw new Error("offline");
+            };
+            const approving = post(urlA1, "/api/approve-spec", { rev: draftRev });
+            await waitFor(approveStarted.promise, "approve-spec send start");
+
+            await canvas.open({ instanceId: "inst-b1", input: { boardId: "spec-demo", title: "Spec B", root: repoB } });
+            approveRelease.resolve();
+            out.failedApproveStatus = (await approving).status;
+            out.sentAfterFailedApprove = session.sent.length;
+
+            const openedA2 = await canvas.open({ instanceId: "inst-a2", input: { boardId: "spec-demo", root: repoA } });
+            const urlA2 = new URL(openedA2.url);
+            const backSpecA = await getBoard("inst-a2");
+            out.specStatusAfterRollback = backSpecA.spec.status;
+            out.specRevAfterRollback = backSpecA.spec.rev;
+
+            const retryApprove = await post(urlA2, "/api/approve-spec", { rev: backSpecA.spec.rev });
+            out.retryApproveStatus = retryApprove.status;
+            out.retryApproveBody = await retryApprove.json();
+            out.sentAfterRetryApprove = session.sent.length;
+
+            // Part B (P2-1): submit succeeds after A -> B switch; sentKey must persist to Repo A so revisit cannot double-send.
+            const openedA3 = await canvas.open({ instanceId: "inst-a3", input: { boardId: "ans-demo", title: "Ans A", root: repoA } });
+            const urlA3 = new URL(openedA3.url);
+            await updateBoard("inst-a3", {
+                diagrams: [
+                    { id: "S", kind: "S", mermaid: "flowchart TB\\n  a1 --> a2" },
+                    { id: "U", kind: "U", mermaid: "flowchart TB\\n  u1 --> u2" },
+                ],
+                assumptions: [{ id: "A1", ref: "S", text: "A の仮定" }],
+                questions: [{ id: "Q1", ref: "S", text: "A の質問", options: ["A-1", "A-2"] }],
+            });
+            const uRev = (await getBoard("inst-a3")).diagrams.find((d) => d.id === "U").rev;
+            await post(urlA3, "/api/answer", { questionId: "Q1", choice: 0 });
+            await post(urlA3, "/api/assumption", { id: "A1", status: "confirmed" });
+            await post(urlA3, "/api/diagram-check", { id: "U", ok: true, rev: uRev });
+
+            const sentBeforeSubmit = session.sent.length;
+            const submitStarted = defer();
+            const submitRelease = defer();
+            session.onSend = async () => {
+                session.onSend = null;
+                submitStarted.resolve();
+                await submitRelease.promise;
+            };
+            const submitting = post(urlA3, "/api/submit", {});
+            await waitFor(submitStarted.promise, "submit send start");
+
+            await canvas.open({ instanceId: "inst-b2", input: { boardId: "ans-demo", title: "Ans B", root: repoB } });
+            submitRelease.resolve();
+            out.submitAfterSwitchStatus = (await submitting).status;
+            out.sentDeltaAfterSwitchSubmit = session.sent.length - sentBeforeSubmit;
+
+            const openedA4 = await canvas.open({ instanceId: "inst-a4", input: { boardId: "ans-demo", root: repoA } });
+            const urlA4 = new URL(openedA4.url);
+            const backAnsA = await getBoard("inst-a4");
+            out.pendingAfterRevisit = backAnsA.pendingUserInput;
+            out.q1Unsent = backAnsA.questions[0].unsent;
+            out.a1Unsent = backAnsA.assumptions[0].unsent;
+            out.uUnsent = backAnsA.diagrams.find((d) => d.id === "U").unsent;
+
+            const secondSubmit = await post(urlA4, "/api/submit", {});
+            out.secondSubmitStatus = secondSubmit.status;
+            out.sentDeltaAfterSecondSubmit = session.sent.length - sentBeforeSubmit;
+
+            // With no dirty timer left, only the SDK acknowledgement can
+            // schedule persistence. Release both final awaits in one turn.
+            await post(urlA4, "/api/answer", { questionId: "Q1", choice: 1 });
+            await canvas.onClose();
+            const started = defer(), ack = defer(), checking = defer(), release = defer();
+            const sdkSend = session.send;
+            session.send = () => { started.resolve(); return ack.promise; };
+            const last = post(urlA4, "/api/submit", {});
+            await waitFor(started.promise, "last submit");
+            globalThis.__sudoBoardTestFs = {
+                async realpath(real, path) {
+                    const value = await real(path);
+                    if (value === ${JSON.stringify(await realpath(repoA))}) {
+                        checking.resolve();
+                        await release.promise;
+                    }
+                    return value;
+                },
+            };
+            const leaving = canvas.open({ instanceId: "inst-b2", input: { root: repoB } });
+            await waitFor(checking.promise, "last root check");
+            release.resolve();
+            ack.resolve();
+            assert.equal((await last).status, 200);
+            await leaving;
+            session.send = sdkSend;
+            delete globalThis.__sudoBoardTestFs;
+            const back = await canvas.open({ instanceId: "inst-a4", input: { root: repoA } });
+            assert.equal((await getBoard("inst-a4")).questions[0].unsent, false);
+            assert.equal((await post(new URL(back.url), "/api/submit", {})).status, 409);
+            await canvas.onClose();
+            console.log(JSON.stringify(out));
+            process.exit(0);
+        `;
+        const env = { ...process.env, SUDO_BOARD_DATA_DIR: join(scratch, "data"), SUDO_BOARD_PANEL_GRACE_MS: "0" };
+        delete env.SUDO_BOARD_PROJECT_ROOT;
+        const { stdout } = await promisify(execFile)(process.execPath, ["--import", REGISTER_STUB_URL, "--input-type=module", "-e", script], { env, cwd: elsewhere });
+        const out = JSON.parse(stdout.trim().split("\n").at(-1));
+
+        assert.equal(out.failedApproveStatus, 403);
+        assert.equal(out.sentAfterFailedApprove, 0);
+        assert.equal(out.specStatusAfterRollback, "draft", "failed approve-spec across a switch must restore draft in Repo A");
+        assert.equal(out.specRevAfterRollback, 1);
+        assert.equal(out.retryApproveStatus, 200);
+        assert.deepEqual(out.retryApproveBody, { ok: true }, "re-approving after rollback must send rather than return already: true");
+        assert.equal(out.sentAfterRetryApprove, 1);
+
+        assert.equal(out.submitAfterSwitchStatus, 403);
+        assert.equal(out.sentDeltaAfterSwitchSubmit, 1, "SDK received the prompt once");
+        assert.deepEqual(out.pendingAfterRevisit, { answers: [], assumptions: [], diagrams: [] }, "sent items must not stay unsent on revisit");
+        assert.deepEqual([out.q1Unsent, out.a1Unsent, out.uUnsent], [false, false, false]);
+        assert.equal(out.secondSubmitStatus, 409, "revisiting Repo A must not allow re-sending already sent answers");
+        assert.equal(out.sentDeltaAfterSecondSubmit, 1, "no duplicate prompt is sent");
+    } finally {
+        await rm(scratch, { recursive: true, force: true });
+    }
+});
+
+test("stale send failures do not clear new repository agentActivity and rejected update_board does not persist partial edits", async () => {
+    const scratch = await mkdtemp(join(tmpdir(), "sudo-board-activity-partial-"));
+    try {
+        const repoA = join(scratch, "repo-a");
+        const repoB = join(scratch, "repo-b");
+        const elsewhere = join(scratch, "elsewhere");
+        const specRelPath = ".github/specs/ABC-9/spec.md";
+        for (const dir of [join(repoA, ".git"), join(repoA, ".github", "specs", "ABC-9"), join(repoB, ".git"), elsewhere]) await mkdir(dir, { recursive: true });
+        await writeFile(join(repoA, ".github", "specs", "ABC-9", "spec.md"), SPEC, "utf8");
+        const script = `
+            import { basename } from "node:path";
+            ${childSetup}
+            const repoA = ${JSON.stringify(repoA)};
+            const repoB = ${JSON.stringify(repoB)};
+            const specRelPath = ${JSON.stringify(specRelPath)};
+            const out = {};
+
+            // Part A (P2-2): A failed stale send from Repo A must not clear Repo B's busy/intent indicator.
+            const openedA = await canvas.open({ instanceId: "inst-a1", input: { boardId: "act", title: "Act A", root: repoA } });
+            const urlA = new URL(openedA.url);
+            const failStarted = defer();
+            const failRelease = defer();
+            session.onSend = async () => {
+                session.onSend = null;
+                failStarted.resolve();
+                await failRelease.promise;
+                throw new Error("offline");
+            };
+            const failingSend = post(urlA, "/api/submit", { comment: "stale failure" });
+            await waitFor(failStarted.promise, "stale fail send start");
+
+            const openedB = await canvas.open({ instanceId: "inst-b1", input: { boardId: "act", title: "Act B", root: repoB } });
+            const urlB = new URL(openedB.url);
+            // Start a turn in Repo B (sendingBoards is empty here).
+            session.emit("assistant.turn_start", { data: {} });
+            session.emit("assistant.intent", { data: { intent: "repo-b/work.ts を編集中" } });
+
+            failRelease.resolve();
+            out.staleFailedSendStatus = (await failingSend).status;
+            const bAfterFail = await (await fetch(urlB.origin + "/api/board?" + urlB.searchParams.toString())).json();
+            out.bAgentAfterStaleFail = bAfterFail.agent;
+            session.emit("session.idle");
+
+            // Part B (P2-3): An update_board rejected during readSpecFile must not leave partial title/stage changes on Repo A.
+            await canvas.open({ instanceId: "inst-p1", input: { boardId: "partial", title: "Original A", root: repoA } });
+            await updateBoard("inst-p1", { stage: { current: "S", note: "元の工程" } });
+            const origRev = (await getBoard("inst-p1")).revision;
+
+            const specReadStarted = defer();
+            const releaseSpecRead = defer();
+            globalThis.__sudoBoardTestFs = {
+                readFile: async (realReadFile, file, ...rest) => {
+                    if (basename(String(file)) === "spec.md") {
+                        delete globalThis.__sudoBoardTestFs;
+                        specReadStarted.resolve();
+                        await releaseSpecRead.promise;
+                    }
+                    return realReadFile(file, ...rest);
+                },
+            };
+            const rejectedUpdate = updateBoard("inst-p1", {
+                title: "Modified Title",
+                stage: { current: "handoff", note: "変更後の工程" },
+                spec: { path: specRelPath },
+            });
+            await waitFor(specReadStarted.promise, "spec.md read start");
+
+            await canvas.open({ instanceId: "inst-pb", input: { boardId: "partial", title: "Partial B", root: repoB } });
+            releaseSpecRead.resolve();
+            out.rejectedUpdateResult = await rejectedUpdate;
+
+            await canvas.open({ instanceId: "inst-p2", input: { boardId: "partial", root: repoA } });
+            const backPartial = await getBoard("inst-p2");
+            out.backPartial = {
+                title: backPartial.title,
+                stage: backPartial.stage,
+                spec: backPartial.spec,
+                revision: backPartial.revision,
+                origRev,
+            };
+
+            await canvas.onClose();
+            console.log(JSON.stringify(out));
+            process.exit(0);
+        `;
+        const env = { ...process.env, SUDO_BOARD_DATA_DIR: join(scratch, "data"), SUDO_BOARD_PANEL_GRACE_MS: "0" };
+        delete env.SUDO_BOARD_PROJECT_ROOT;
+        const { stdout } = await promisify(execFile)(process.execPath, ["--import", REGISTER_STUB_URL, "--input-type=module", "-e", script], { env, cwd: elsewhere });
+        const out = JSON.parse(stdout.trim().split("\n").at(-1));
+
+        assert.equal(out.staleFailedSendStatus, 403);
+        assert.equal(out.bAgentAfterStaleFail.busy, true, "a stale send failure must not clear the current repository's busy indicator");
+        assert.equal(out.bAgentAfterStaleFail.intent, "repo-b/work.ts を編集中");
+
+        assert.equal(out.rejectedUpdateResult.ok, false);
+        assert.match(out.rejectedUpdateResult.error, /リポジトリが切り替わりました/);
+        assert.equal(out.backPartial.title, "Original A", "rejected update_board must not persist partial title changes");
+        assert.deepEqual(out.backPartial.stage, { current: "S", note: "元の工程" }, "rejected update_board must not persist partial stage changes");
+        assert.equal(out.backPartial.spec, null);
+        assert.equal(out.backPartial.revision, out.backPartial.origRev);
+    } finally {
+        await rm(scratch, { recursive: true, force: true });
+    }
+});
+
+test("reopen and switch snapshots preserve delayed send outcomes and spec re-verification still rolls back failed approval", async () => {
+    const scratch = await mkdtemp(join(tmpdir(), "sudo-board-delayed-reopen-"));
+    try {
+        const repoA = join(scratch, "repo-a");
+        const repoB = join(scratch, "repo-b");
+        const elsewhere = join(scratch, "elsewhere");
+        const dataDir = join(scratch, "data");
+        const specRelPath = ".github/specs/ABC-11/spec.md";
+        for (const dir of [join(repoA, ".git"), join(repoA, ".github", "specs", "ABC-11"), join(repoB, ".git"), elsewhere]) await mkdir(dir, { recursive: true });
+        await writeFile(join(repoA, ".github", "specs", "ABC-11", "spec.md"), SPEC, "utf8");
+        await writeFile(join(repoA, "second.md"), SPEC, "utf8");
+        const script = `
+            import { readFile, readdir } from "node:fs/promises";
+            import { basename, join } from "node:path";
+            ${childSetup}
+            const repoA = ${JSON.stringify(repoA)};
+            const repoB = ${JSON.stringify(repoB)};
+            const dataDir = ${JSON.stringify(dataDir)};
+            const specRelPath = ${JSON.stringify(specRelPath)};
+            const readRepoABoard = async (boardId) => {
+                const folder = (await readdir(dataDir)).find((name) => name.startsWith("repo-a-"));
+                return JSON.parse(await readFile(join(dataDir, folder, "boards", boardId + ".json"), "utf8"));
+            };
+            const out = {};
+
+            // Part 1a (P1-1): Reopen A while delayed approve-spec failure rename is in flight.
+            const openSpecA1 = await canvas.open({ instanceId: "sr-a1", input: { boardId: "spec-race", title: "Spec Race", root: repoA } });
+            const urlSpecA1 = new URL(openSpecA1.url);
+            await updateBoard("sr-a1", { spec: { path: specRelPath } });
+            const approveStarted = defer();
+            const approveRelease = defer();
+            session.onSend = async () => {
+                session.onSend = null;
+                approveStarted.resolve();
+                await approveRelease.promise;
+                throw new Error("offline");
+            };
+            const approving = post(urlSpecA1, "/api/approve-spec", { rev: 1 });
+            await waitFor(approveStarted.promise, "spec-race approve start");
+            await canvas.open({ instanceId: "sr-b1", input: { boardId: "spec-race", title: "Spec B", root: repoB } });
+
+            const specOrder = [];
+            const instStarted = defer();
+            const releaseInst = defer();
+            const renameStarted = defer();
+            const releaseRename = defer();
+            let instHeld = false;
+            let renameHeld = false;
+            globalThis.__sudoBoardTestFs = {
+                readFile: async (realReadFile, file, ...rest) => {
+                    if (basename(String(file)) === "spec-race.json") {
+                        // Record start order even when a racing read finishes after rename.
+                        const index = specOrder.push("reading") - 1;
+                        const data = await realReadFile(file, ...rest);
+                        specOrder[index] = "read:" + JSON.parse(data).spec.status;
+                        return data;
+                    }
+                    if (!instHeld && basename(String(file)) === "instances.json" && String(file).includes("repo-a-")) {
+                        instHeld = true;
+                        const data = await realReadFile(file, ...rest);
+                        instStarted.resolve();
+                        await releaseInst.promise;
+                        return data;
+                    }
+                    return realReadFile(file, ...rest);
+                },
+                rename: async (realRename, src, dest) => {
+                    if (!renameHeld && basename(String(dest)) === "spec-race.json" && String(dest).includes("repo-a-")) {
+                        renameHeld = true;
+                        renameStarted.resolve();
+                        await releaseRename.promise;
+                    }
+                    await realRename(src, dest);
+                    if (basename(String(dest)) === "spec-race.json") specOrder.push("saved");
+                },
+            };
+            const reopeningA = canvas.open({ instanceId: "sr-a2", input: { boardId: "spec-race", root: repoA } }).then((res) => {
+                specOrder.push("opened");
+                return res;
+            });
+            await waitFor(instStarted.promise, "spec-race instances.json read");
+            approveRelease.resolve();
+            await waitFor(renameStarted.promise, "spec-race delayed rollback rename");
+            releaseInst.resolve();
+            // The map bytes are already in memory. Give open its continuation
+            // while rename is still blocked, even on an instant filesystem.
+            await new Promise(setImmediate);
+            releaseRename.resolve();
+            const [openSpecA2] = await Promise.all([reopeningA, approving]);
+            out.specOrder = specOrder;
+            delete globalThis.__sudoBoardTestFs;
+            const urlSpecA2 = new URL(openSpecA2.url);
+            out.specRaceDiskAfter = (await readRepoABoard("spec-race")).spec.status;
+            out.specRaceLiveAfter = (await getBoard("sr-a2")).spec.status;
+            await updateBoard("sr-a2", { title: "Spec Race Retitled" });
+            await canvas.onClose();
+            out.specRaceDiskAfterRetitle = (await readRepoABoard("spec-race")).spec.status;
+            const sentBeforeRetry = session.sent.length;
+            const retryRes = await post(urlSpecA2, "/api/approve-spec", { rev: 1 });
+            out.specRaceRetryStatus = retryRes.status;
+            out.specRaceRetryBody = await retryRes.json();
+            out.specRaceRetrySentDelta = session.sent.length - sentBeforeRetry;
+
+            // Part 1b (P1-1): Reopen A while delayed submit success rename is in flight.
+            const openAnsA1 = await canvas.open({ instanceId: "ar-a1", input: { boardId: "ans-race", title: "Ans Race", root: repoA } });
+            const urlAnsA1 = new URL(openAnsA1.url);
+            await updateBoard("ar-a1", { questions: [{ id: "Q1", text: "質問1", options: ["選択肢A", "選択肢B"] }] });
+            await post(urlAnsA1, "/api/answer", { questionId: "Q1", choice: 0 });
+            const ansSendStarted = defer();
+            const ansSendRelease = defer();
+            session.onSend = async () => {
+                session.onSend = null;
+                ansSendStarted.resolve();
+                await ansSendRelease.promise;
+            };
+            const ansSubmitting = post(urlAnsA1, "/api/submit", {});
+            await waitFor(ansSendStarted.promise, "ans-race submit start");
+            await canvas.open({ instanceId: "ar-b1", input: { boardId: "ans-race", title: "Ans B", root: repoB } });
+
+            const ansOrder = [];
+            const ansInstStarted = defer();
+            const releaseAnsInst = defer();
+            const ansRenameStarted = defer();
+            const releaseAnsRename = defer();
+            let ansInstHeld = false;
+            let ansRenameHeld = false;
+            globalThis.__sudoBoardTestFs = {
+                readFile: async (realReadFile, file, ...rest) => {
+                    if (basename(String(file)) === "ans-race.json") {
+                        // Record start order even when a racing read finishes after rename.
+                        const index = ansOrder.push("reading") - 1;
+                        const data = await realReadFile(file, ...rest);
+                        ansOrder[index] = "read:" + JSON.parse(data).questions[0].unsent;
+                        return data;
+                    }
+                    if (!ansInstHeld && basename(String(file)) === "instances.json" && String(file).includes("repo-a-")) {
+                        ansInstHeld = true;
+                        const data = await realReadFile(file, ...rest);
+                        ansInstStarted.resolve();
+                        await releaseAnsInst.promise;
+                        return data;
+                    }
+                    return realReadFile(file, ...rest);
+                },
+                rename: async (realRename, src, dest) => {
+                    if (!ansRenameHeld && basename(String(dest)) === "ans-race.json" && String(dest).includes("repo-a-")) {
+                        ansRenameHeld = true;
+                        ansRenameStarted.resolve();
+                        await releaseAnsRename.promise;
+                    }
+                    await realRename(src, dest);
+                    if (basename(String(dest)) === "ans-race.json") ansOrder.push("saved");
+                },
+            };
+            const reopeningAnsA = canvas.open({ instanceId: "ar-a2", input: { boardId: "ans-race", root: repoA } }).then((res) => {
+                ansOrder.push("opened");
+                return res;
+            });
+            await waitFor(ansInstStarted.promise, "ans-race instances.json read");
+            ansSendRelease.resolve();
+            await waitFor(ansRenameStarted.promise, "ans-race delayed sentKey rename");
+            releaseAnsInst.resolve();
+            await new Promise(setImmediate);
+            releaseAnsRename.resolve();
+            const [openAnsA2] = await Promise.all([reopeningAnsA, ansSubmitting]);
+            out.ansOrder = ansOrder;
+            delete globalThis.__sudoBoardTestFs;
+            const urlAnsA2 = new URL(openAnsA2.url);
+            out.ansRaceDiskUnsent = (await readRepoABoard("ans-race")).questions[0].unsent;
+            out.ansRaceLiveUnsent = (await getBoard("ar-a2")).questions[0].unsent;
+            await updateBoard("ar-a2", { title: "Ans Race Retitled" });
+            await canvas.onClose();
+            out.ansRaceDiskUnsentAfterRetitle = (await readRepoABoard("ans-race")).questions[0].unsent;
+            out.ansRaceResendStatus = (await post(urlAnsA2, "/api/submit", {})).status;
+
+            // Part 2 (P1-1b): A -> B -> A -> B with paused normal save + delayed failure + switch snapshot.
+            for (const failureFirst of [true, false]) {
+                const openSnapA1 = await canvas.open({ instanceId: "sn-a1", input: { boardId: "snap-race", title: "Snap 1", root: repoA } });
+                const urlSnapA1 = new URL(openSnapA1.url);
+                await updateBoard("sn-a1", { spec: { path: specRelPath } });
+                const failure = holdSend(session, "offline");
+                const snapApproving = post(urlSnapA1, "/api/approve-spec", { rev: 1 });
+                await failure.started;
+                await canvas.open({ instanceId: "sn-b1", input: { boardId: "snap-race", title: "Snap B1", root: repoB } });
+                const openSnapA2 = await canvas.open({ instanceId: "sn-a2", input: { boardId: "snap-race", root: repoA } });
+                const urlSnapA2 = new URL(openSnapA2.url);
+                const sseSnapA2 = await openSse(urlSnapA2);
+                await sseSnapA2.readUntil(/"boardId":"snap-race"/);
+
+                const normalSaveStarted = defer();
+                const releaseNormalSave = defer();
+                let normalSaveHeld = false;
+                globalThis.__sudoBoardTestFs = {
+                    writeFile: async (realWriteFile, file, ...rest) => {
+                        if (!normalSaveHeld && basename(String(file)).startsWith("snap-race.json.") && String(file).includes("repo-a-")) {
+                            normalSaveHeld = true;
+                            normalSaveStarted.resolve();
+                            await releaseNormalSave.promise;
+                        }
+                        return realWriteFile(file, ...rest);
+                    },
+                };
+                await updateBoard("sn-a2", { title: "Snap Normal Save" });
+                await waitFor(normalSaveStarted.promise, "snap-race normal save");
+                await updateBoard("sn-a2", { title: "Snap Latest Title" });
+                // First apply the delayed failure to the live board while the older
+                // save is blocked. The switch must capture the rollback as well.
+                if (failureFirst) {
+                    failure.release();
+                    assert.equal((await waitFor(snapApproving, "live rollback")).status, 403);
+                    assert.equal((await getBoard("sn-a2")).spec.status, "draft");
+                }
+                const switchSnapB2 = canvas.open({ instanceId: "sn-b2", input: { boardId: "snap-race", title: "Snap B2", root: repoB } });
+                assert.ok(await sseSnapA2.waitClosed());
+                if (!failureFirst) failure.release();
+                releaseNormalSave.resolve();
+                await Promise.all([switchSnapB2, snapApproving]);
+                delete globalThis.__sudoBoardTestFs;
+                const snapFinal = await readRepoABoard("snap-race");
+                assert.equal(snapFinal.spec.status, "draft", "switch snapshot must not overwrite delayed rollback");
+                assert.equal(snapFinal.title, "Snap Latest Title");
+            }
+
+            // Part 3 (P1-4): Spec re-verification (checkedAt/syncedRev only) does not disable failed approval rollback,
+            // while an explicit revert + new chat confirmation is preserved.
+            const openRvA1 = await canvas.open({ instanceId: "rv-a1", input: { boardId: "reverify", title: "Reverify", root: repoA } });
+            const urlRvA1 = new URL(openRvA1.url);
+            await updateBoard("rv-a1", { spec: { path: specRelPath } });
+            const rvStarted = defer();
+            const rvRelease = defer();
+            session.onSend = async () => {
+                session.onSend = null;
+                rvStarted.resolve();
+                await rvRelease.promise;
+                throw new Error("offline");
+            };
+            const rvApproving = post(urlRvA1, "/api/approve-spec", { rev: 1 });
+            await waitFor(rvStarted.promise, "reverify approve start");
+            await canvas.open({ instanceId: "rv-b1", input: { boardId: "reverify", root: repoB } });
+            const openRvA2 = await canvas.open({ instanceId: "rv-a2", input: { boardId: "reverify", root: repoA } });
+            const urlRvA2 = new URL(openRvA2.url);
+            await updateBoard("rv-a2", { spec: { path: specRelPath } });
+            rvRelease.resolve();
+            await rvApproving;
+            out.reverifyLiveStatus = (await getBoard("rv-a2")).spec.status;
+            await canvas.onClose();
+            out.reverifyDiskStatus = (await readRepoABoard("reverify")).spec.status;
+            const rvRetry = await post(urlRvA2, "/api/approve-spec", { rev: 1 });
+            out.reverifyRetryBody = await rvRetry.json();
+
+            const moved = await canvas.open({ instanceId: "move", input: { boardId: "move", root: repoA } });
+            await updateBoard("move", { spec: { path: specRelPath } });
+            const failure = holdSend(session, "network error");
+            const confirming = post(new URL(moved.url), "/api/approve-spec", { rev: 1 });
+            await failure.started;
+            await canvas.open({ instanceId: "away", input: { root: repoB } });
+            const back = await canvas.open({ instanceId: "move", input: { root: repoA } });
+            await updateBoard("move", { spec: { path: "second.md" } });
+            failure.release();
+            assert.equal((await confirming).status, 403);
+            await canvas.onClose();
+            const restored = (await readRepoABoard("move")).spec;
+            assert.deepEqual([restored.path, restored.status, restored.syncedRev, restored.pendingApprovalId],
+                ["second.md", "draft", null, undefined]);
+            const success = holdSend(session);
+            const retry = post(new URL(back.url), "/api/approve-spec", { rev: 1 });
+            await success.started;
+            await canvas.open({ instanceId: "away", input: { root: repoB } });
+            success.release();
+            assert.equal((await retry).status, 403);
+            const approved = (await readRepoABoard("move")).spec;
+            assert.equal(approved.status, "confirmed");
+            assert.equal(approved.pendingApprovalId, undefined);
+
+            const openRvcA1 = await canvas.open({ instanceId: "rvc-a1", input: { boardId: "reverify-chat", title: "Reverify Chat", root: repoA } });
+            const urlRvcA1 = new URL(openRvcA1.url);
+            await updateBoard("rvc-a1", { spec: { path: specRelPath } });
+            const rvcStarted = defer();
+            const rvcRelease = defer();
+            session.onSend = async () => {
+                session.onSend = null;
+                rvcStarted.resolve();
+                await rvcRelease.promise;
+                throw new Error("offline");
+            };
+            const rvcApproving = post(urlRvcA1, "/api/approve-spec", { rev: 1 });
+            await waitFor(rvcStarted.promise, "reverify-chat approve start");
+            await canvas.open({ instanceId: "rvc-b1", input: { boardId: "reverify-chat", root: repoB } });
+            await canvas.open({ instanceId: "rvc-a2", input: { boardId: "reverify-chat", root: repoA } });
+            await updateBoard("rvc-a2", { spec: { status: "draft" } });
+            const chatDraftRev = (await getBoard("rvc-a2")).spec.rev;
+            await updateBoard("rvc-a2", { spec: { status: "confirmed", rev: chatDraftRev } });
+            rvcRelease.resolve();
+            await rvcApproving;
+            const rvcFinal = (await getBoard("rvc-a2")).spec;
+            out.reverifyChatKept = { status: rvcFinal.status, approvedBy: rvcFinal.approvedBy };
+
+            await canvas.onClose();
+            console.log(JSON.stringify(out));
+            process.exit(0);
+        `;
+        const env = { ...process.env, SUDO_BOARD_DATA_DIR: dataDir, SUDO_BOARD_PANEL_GRACE_MS: "0" };
+        delete env.SUDO_BOARD_PROJECT_ROOT;
+        const { stdout } = await promisify(execFile)(process.execPath, ["--import", REGISTER_STUB_URL, "--input-type=module", "-e", script], { env, cwd: elsewhere });
+        const out = JSON.parse(stdout.trim().split("\n").at(-1));
+
+        assert.deepEqual(out.specOrder, ["read:confirmed", "saved", "read:draft", "opened"]);
+        assert.equal(out.specRaceDiskAfter, "draft");
+        assert.equal(out.specRaceLiveAfter, "draft");
+        assert.equal(out.specRaceDiskAfterRetitle, "draft");
+        assert.equal(out.specRaceRetryStatus, 200);
+        assert.deepEqual(out.specRaceRetryBody, { ok: true });
+        assert.equal(out.specRaceRetrySentDelta, 1);
+
+        assert.deepEqual(out.ansOrder, ["read:true", "saved", "read:false", "opened"]);
+        assert.equal(out.ansRaceDiskUnsent, false);
+        assert.equal(out.ansRaceLiveUnsent, false);
+        assert.equal(out.ansRaceDiskUnsentAfterRetitle, false);
+        assert.equal(out.ansRaceResendStatus, 409);
+
+        assert.equal(out.reverifyLiveStatus, "draft", "re-verification metadata update must not block failed approval rollback");
+        assert.equal(out.reverifyDiskStatus, "draft");
+        assert.deepEqual(out.reverifyRetryBody, { ok: true });
+        assert.deepEqual(out.reverifyChatKept, { status: "confirmed", approvedBy: "chat" }, "genuine new chat approval must not be rolled back by an older failed board approval");
+    } finally {
+        await rm(scratch, { recursive: true, force: true });
+    }
+});
+
+test("delayed sent keys do not match cleared or reworded items and in-flight sends block duplicate submits on revisit", async () => {
+    const scratch = await mkdtemp(join(tmpdir(), "sudo-board-sent-guard-"));
+    try {
+        const repoA = join(scratch, "repo-a");
+        const repoB = join(scratch, "repo-b");
+        const elsewhere = join(scratch, "elsewhere");
+        for (const dir of [join(repoA, ".git"), join(repoB, ".git"), elsewhere]) await mkdir(dir, { recursive: true });
+        const script = `
+            ${childSetup}
+            const repoA = ${JSON.stringify(repoA)};
+            const repoB = ${JSON.stringify(repoB)};
+            const out = {};
+
+            // Part 1a (P1-2): clear_board + recreated Q1/Q2/A1 must not inherit sentKey from an older send.
+            const openA1 = await canvas.open({ instanceId: "cq-a1", input: { boardId: "clear-q", title: "Clear Q", root: repoA } });
+            const urlA1 = new URL(openA1.url);
+            await updateBoard("cq-a1", {
+                questions: [
+                    { id: "Q1", text: "旧質問1", options: ["旧0", "旧1"] },
+                    { id: "Q2", text: "旧自由記述", options: ["A"] },
+                ],
+                assumptions: [{ id: "A1", text: "旧仮定" }],
+            });
+            await post(urlA1, "/api/answer", { questionId: "Q1", choice: 0 });
+            await post(urlA1, "/api/answer", { questionId: "Q2", choice: null, other: "旧自由回答" });
+            await post(urlA1, "/api/assumption", { id: "A1", status: "confirmed" });
+
+            const send1Started = defer();
+            const send1Release = defer();
+            session.onSend = async () => {
+                session.onSend = null;
+                send1Started.resolve();
+                await send1Release.promise;
+            };
+            const oldSubmit1 = post(urlA1, "/api/submit", {});
+            await waitFor(send1Started.promise, "clear-q submit start");
+
+            await canvas.open({ instanceId: "cq-b1", input: { boardId: "clear-q", root: repoB } });
+            const openA2 = await canvas.open({ instanceId: "cq-a2", input: { boardId: "clear-q", root: repoA } });
+            const urlA2 = new URL(openA2.url);
+            await clearBoard("cq-a2");
+            await updateBoard("cq-a2", {
+                questions: [
+                    { id: "Q1", text: "新質問1", options: ["新0", "新1"] },
+                    { id: "Q2", text: "新自由記述", options: ["B"] },
+                ],
+                assumptions: [{ id: "A1", text: "新仮定" }],
+            });
+            await post(urlA2, "/api/answer", { questionId: "Q1", choice: 0 });
+            await post(urlA2, "/api/assumption", { id: "A1", status: "confirmed" });
+
+            send1Release.resolve();
+            await oldSubmit1;
+            const afterClear = await getBoard("cq-a2");
+            out.afterClearQ1Unsent = afterClear.questions.find((q) => q.id === "Q1").unsent;
+            out.afterClearQ2 = {
+                answer: afterClear.questions.find((q) => q.id === "Q2").answer,
+                sentKey: afterClear.questions.find((q) => q.id === "Q2").sentKey,
+                unsent: afterClear.questions.find((q) => q.id === "Q2").unsent,
+            };
+            out.afterClearA1Unsent = afterClear.assumptions.find((a) => a.id === "A1").unsent;
+            out.afterClearPendingAnswers = afterClear.pendingUserInput.answers.map((a) => a.id);
+
+            // Part 1b (P1-2): Reworded question persisted on disk while away on B must also reject stale sentKey.
+            const openRwA1 = await canvas.open({ instanceId: "rw-a1", input: { boardId: "reword-q", root: repoA } });
+            const urlRwA1 = new URL(openRwA1.url);
+            await updateBoard("rw-a1", { questions: [{ id: "Q1", text: "元の質問", options: ["A", "B"] }] });
+            await post(urlRwA1, "/api/answer", { questionId: "Q1", choice: 0 });
+            const rwStarted = defer();
+            const rwRelease = defer();
+            session.onSend = async () => {
+                session.onSend = null;
+                rwStarted.resolve();
+                await rwRelease.promise;
+            };
+            const rwSubmit = post(urlRwA1, "/api/submit", {});
+            await waitFor(rwStarted.promise, "reword-q submit start");
+            await canvas.open({ instanceId: "rw-b1", input: { boardId: "reword-q", root: repoB } });
+            const openRwA2 = await canvas.open({ instanceId: "rw-a2", input: { boardId: "reword-q", root: repoA } });
+            const urlRwA2 = new URL(openRwA2.url);
+            await updateBoard("rw-a2", { questions: [{ id: "Q1", text: "別の質問", options: ["C", "D"] }] });
+            await post(urlRwA2, "/api/answer", { questionId: "Q1", choice: 0 });
+            await canvas.open({ instanceId: "rw-b2", input: { boardId: "reword-q", root: repoB } });
+            rwRelease.resolve();
+            await rwSubmit;
+            await canvas.open({ instanceId: "rw-a3", input: { boardId: "reword-q", root: repoA } });
+            out.rewordedDiskQ1Unsent = (await getBoard("rw-a3")).questions[0].unsent;
+
+            // Removal invalidates even identical replacements. A changed ref
+            // invalidates the original send without needing a removal.
+            const items = {
+                questions: ["removed", "moved", "restored"].map(id => ({ id, ref: "S", text: id, options: ["yes"] })),
+                assumptions: ["removed", "moved", "restored"].map(id => ({ id, ref: "S", text: id })),
+            };
+            await updateBoard("rw-a3", items);
+            const answer = async (url, id) => {
+                await post(url, "/api/answer", { questionId: id, choice: 0 });
+                await post(url, "/api/assumption", { id, status: "confirmed" });
+            };
+            const origin = new URL((await canvas.open({ instanceId: "rw-a3", input: {} })).url);
+            for (const id of ["removed", "moved", "restored"]) await answer(origin, id);
+            const held = holdSend(session);
+            const sending = post(origin, "/api/submit", {});
+            await held.started;
+            await canvas.open({ instanceId: "rw-b2", input: { root: repoB } });
+            const back = new URL((await canvas.open({ instanceId: "rw-a3", input: { root: repoA } })).url);
+            await updateBoard("rw-a3", { remove: { questions: ["removed"], assumptions: ["removed"] } });
+            await updateBoard("rw-a3", {
+                questions: [items.questions[0], { id: "moved", ref: "U" }],
+                assumptions: [items.assumptions[0], { id: "moved", ref: "U" }],
+            });
+            await updateBoard("rw-a3", {
+                questions: [{ id: "restored", options: ["no"] }],
+                assumptions: [{ id: "restored", text: "changed" }],
+            });
+            await updateBoard("rw-a3", { questions: [items.questions[2]], assumptions: [items.assumptions[2]] });
+            await answer(back, "restored");
+            await answer(back, "removed");
+            await canvas.open({ instanceId: "rw-b2", input: { root: repoB } });
+            held.release();
+            await sending;
+            await canvas.open({ instanceId: "rw-a3", input: { root: repoA } });
+            const pending = (await getBoard("rw-a3")).pendingUserInput;
+            for (const list of [pending.answers, pending.assumptions]) {
+                assert.deepEqual(list.map(item => item.id).sort(), ["moved", "removed", "restored"]);
+            }
+
+            // Part 2 (P2-1): Returning to A before A's old send finishes refuses duplicate submit, while B is unblocked.
+            const openDupA1 = await canvas.open({ instanceId: "dup-a1", input: { boardId: "dup-send", root: repoA } });
+            const urlDupA1 = new URL(openDupA1.url);
+            await updateBoard("dup-a1", { questions: [{ id: "Q1", text: "重複防止", options: ["はい", "いいえ"] }] });
+            await post(urlDupA1, "/api/answer", { questionId: "Q1", choice: 0 });
+            const sentBeforeDup = session.sent.length;
+            const dupStarted = defer();
+            const dupRelease = defer();
+            session.onSend = async () => {
+                session.onSend = null;
+                dupStarted.resolve();
+                await dupRelease.promise;
+            };
+            const firstA = post(urlDupA1, "/api/submit", {});
+            await waitFor(dupStarted.promise, "dup-send start");
+
+            const openDupB = await canvas.open({ instanceId: "dup-b", input: { boardId: "dup-send", root: repoB } });
+            const urlDupB = new URL(openDupB.url);
+            out.dupRepoBStatus = (await post(urlDupB, "/api/submit", { comment: "repo B comment" })).status;
+
+            const openDupA2 = await canvas.open({ instanceId: "dup-a2", input: { boardId: "dup-send", root: repoA } });
+            const urlDupA2 = new URL(openDupA2.url);
+            out.dupRevisitAStatus = (await post(urlDupA2, "/api/submit", {})).status;
+
+            dupRelease.resolve();
+            out.dupFirstAStatus = (await firstA).status;
+            const dupPromptsForA = session.sent.slice(sentBeforeDup).filter((m) => m.prompt.includes("重複防止"));
+            out.dupAPromptCount = dupPromptsForA.length;
+            out.dupAAfterSettledUnsent = (await getBoard("dup-a2")).questions[0].unsent;
+
+            await canvas.onClose();
+            console.log(JSON.stringify(out));
+            process.exit(0);
+        `;
+        const env = { ...process.env, SUDO_BOARD_DATA_DIR: join(scratch, "data"), SUDO_BOARD_PANEL_GRACE_MS: "0" };
+        delete env.SUDO_BOARD_PROJECT_ROOT;
+        const { stdout } = await promisify(execFile)(process.execPath, ["--import", REGISTER_STUB_URL, "--input-type=module", "-e", script], { env, cwd: elsewhere });
+        const out = JSON.parse(stdout.trim().split("\n").at(-1));
+
+        assert.equal(out.afterClearQ1Unsent, true, "recreated Q1 after clear_board must remain unsent");
+        assert.deepEqual(out.afterClearQ2, { answer: null, sentKey: "", unsent: false }, "old free-text answer must not revive in sentKey of a recreated unanswered question");
+        assert.equal(out.afterClearA1Unsent, true);
+        assert.deepEqual(out.afterClearPendingAnswers, ["Q1"]);
+        assert.equal(out.rewordedDiskQ1Unsent, true, "reworded question on disk must not accept stale sentKey");
+
+        assert.equal(out.dupRepoBStatus, 200, "in-flight send in Repo A must not block Repo B");
+        assert.equal(out.dupRevisitAStatus, 409, "revisiting Repo A while old send is still in flight must refuse duplicate submit");
+        assert.equal(out.dupFirstAStatus, 403);
+        assert.equal(out.dupAPromptCount, 1, "SDK must receive only one prompt for Repo A");
+        assert.equal(out.dupAAfterSettledUnsent, false);
+    } finally {
+        await rm(scratch, { recursive: true, force: true });
+    }
+});
+
+test("actions wait for persisted instanceId map restoration before resolving boardId", async () => {
+    const scratch = await mkdtemp(join(tmpdir(), "sudo-board-instance-ready-"));
+    try {
+        const repoA = join(scratch, "repo-a");
+        const repoB = join(scratch, "repo-b");
+        const elsewhere = join(scratch, "elsewhere");
+        const isolatedDataDir = join(scratch, "data");
+        for (const dir of [join(repoA, ".git"), join(repoB, ".git"), elsewhere]) await mkdir(dir, { recursive: true });
+        const env = { ...process.env, SUDO_BOARD_DATA_DIR: isolatedDataDir, SUDO_BOARD_PANEL_GRACE_MS: "0" };
+        delete env.SUDO_BOARD_PROJECT_ROOT;
+
+        // Process 1: persist "alias" -> "demo" and create a distinct board named "alias" in Repo A.
+        const setupScript = `
+            ${childSetup}
+            const repoA = ${JSON.stringify(repoA)};
+            await canvas.open({ instanceId: "alias", input: { boardId: "demo", title: "Demo A", root: repoA } });
+            await updateBoard("alias", { decisions: [{ id: "KD1", text: "demo decision", confidence: "confirmed" }] });
+            await canvas.open({ instanceId: "direct", input: { boardId: "alias", title: "Alias Board", root: repoA } });
+            await updateBoard("direct", { decisions: [{ id: "KA1", text: "alias decision", confidence: "confirmed" }] });
+            await canvas.onClose();
+            process.exit(0);
+        `;
+        await promisify(execFile)(process.execPath, ["--import", REGISTER_STUB_URL, "--input-type=module", "-e", setupScript], { env, cwd: elsewhere });
+
+        // Open explicitly reassigns the restored alias. Clearing during the
+        // map read must use the new assignment, leaving demo intact.
+        const reassign = `
+            ${childSetup}
+            const repoA = ${JSON.stringify(repoA)};
+            await canvas.open({ instanceId: "b", input: { root: ${JSON.stringify(repoB)} } });
+            const started = defer(), release = defer();
+            globalThis.__sudoBoardTestFs = {
+                async readFile(real, file, ...args) {
+                    if (file.endsWith("instances.json")) {
+                        started.resolve();
+                        await release.promise;
+                    }
+                    return real(file, ...args);
+                },
+            };
+            const opening = canvas.open({ instanceId: "alias", input: { boardId: "next", root: repoA } });
+            await waitFor(started.promise, "map restoration");
+            const clearing = clearBoard("alias");
+            release.resolve();
+            await opening;
+            assert.ok((await clearing).ok);
+            assert.equal((await getBoard("alias")).boardId, "next");
+            assert.equal((await getBoard("alias")).revision, 1);
+            await canvas.open({ instanceId: "alias", input: { boardId: "demo" } });
+            assert.equal((await getBoard("alias")).decisions[0].id, "KD1");
+            await canvas.onClose();
+            process.exit(0);
+        `;
+        await promisify(execFile)(process.execPath, ["--import", REGISTER_STUB_URL, "--input-type=module", "-e", reassign], { env, cwd: elsewhere });
+
+        // Process 2: switch B -> A with instances.json read paused; clear_board("alias") must wait and clear "demo", not "alias".
+        const raceScript = `
+            import { basename } from "node:path";
+            ${childSetup}
+            const repoA = ${JSON.stringify(repoA)};
+            const repoB = ${JSON.stringify(repoB)};
+
+            await canvas.open({ instanceId: "inst-b", input: { boardId: "demo", title: "Demo B", root: repoB } });
+
+            // Neither an I/O failure nor malformed data authorizes a fallback
+            // to the separate board named "alias".
+            for (const data of [null, "[]"]) {
+                globalThis.__sudoBoardTestFs = {
+                    async readFile(real, file, ...args) {
+                        if (basename(file) !== "instances.json") return real(file, ...args);
+                        if (data) return data;
+                        throw Object.assign(new Error("I/O"), { code: "EIO" });
+                    },
+                };
+                await assert.rejects(canvas.open({ instanceId: "alias", input: { boardId: "other", root: repoA } }), /対応表/);
+                assert.match((await clearBoard("alias")).error, /対応表/);
+            }
+            const order = [];
+            const instStarted = defer();
+            const releaseInst = defer();
+            let held = false;
+            globalThis.__sudoBoardTestFs = {
+                readFile: async (realReadFile, file, ...rest) => {
+                    if (!held && basename(String(file)) === "instances.json" && String(file).includes("repo-a-")) {
+                        held = true;
+                        instStarted.resolve();
+                        await releaseInst.promise;
+                        const map = await realReadFile(file, ...rest);
+                        order.push("map");
+                        return map;
+                    }
+                    if (["alias.json", "demo.json"].includes(basename(String(file)))) order.push(basename(String(file)));
+                    return realReadFile(file, ...rest);
+                },
+            };
+
+            const openingA = canvas.open({ instanceId: "inst-a", input: { boardId: "other", root: repoA } });
+            await waitFor(instStarted.promise, "repo A instances.json read");
+
+            const clearing = clearBoard("alias").then((res) => {
+                order.push("cleared");
+                return res;
+            });
+            releaseInst.resolve();
+            const [, clearRes] = await Promise.all([openingA, clearing]);
+            delete globalThis.__sudoBoardTestFs;
+
+            const demoBoard = await getBoard("alias");
+            await canvas.open({ instanceId: "check-alias", input: { boardId: "alias", root: repoA } });
+            const aliasBoard = await getBoard("check-alias");
+            await canvas.onClose();
+            console.log(JSON.stringify({
+                order,
+                clearResOk: clearRes.ok,
+                demoBoardId: demoBoard.boardId,
+                demoDecisions: demoBoard.decisions.map((d) => d.id),
+                aliasDecisions: aliasBoard.decisions.map((d) => d.id),
+            }));
+            process.exit(0);
+        `;
+        const { stdout } = await promisify(execFile)(process.execPath, ["--import", REGISTER_STUB_URL, "--input-type=module", "-e", raceScript], { env, cwd: elsewhere });
+        const out = JSON.parse(stdout.trim().split("\n").at(-1));
+
+        assert.deepEqual(out.order, ["map", "demo.json", "cleared"]);
+        assert.equal(out.clearResOk, true);
+        assert.equal(out.demoBoardId, "demo");
+        assert.deepEqual(out.demoDecisions, [], "alias resolves to demo and clears demo");
+        assert.deepEqual(out.aliasDecisions, ["KA1"], "distinct board named alias must not be erased during map restoration");
+    } finally {
+        await rm(scratch, { recursive: true, force: true });
+    }
+});
+
+test("request-spec preserves same-process revisit state and onClose flushes late saves without starving open", async () => {
+    const scratch = await mkdtemp(join(tmpdir(), "sudo-board-reqspec-close-"));
+    try {
+        const repoA = join(scratch, "repo-a");
+        const repoB = join(scratch, "repo-b");
+        const elsewhere = join(scratch, "elsewhere");
+        const dataDir = join(scratch, "data");
+        const specRelPath = ".github/specs/ABC-20/spec.md";
+        for (const dir of [join(repoA, ".git"), join(repoA, ".github", "specs", "ABC-20"), join(repoB, ".git"), elsewhere]) await mkdir(dir, { recursive: true });
+        await writeFile(join(repoA, ".github", "specs", "ABC-20", "spec.md"), SPEC, "utf8");
+        const script = `
+            import { readFile, readdir } from "node:fs/promises";
+            import { basename, join } from "node:path";
+            ${childSetup}
+            const repoA = ${JSON.stringify(repoA)};
+            const repoB = ${JSON.stringify(repoB)};
+            const dataDir = ${JSON.stringify(dataDir)};
+            const specRelPath = ${JSON.stringify(specRelPath)};
+            const readyInput = {
+                diagrams: [
+                    { id: "S", kind: "S", mermaid: "flowchart TB\\n  a --> b" },
+                    { id: "U", kind: "U", mermaid: "flowchart LR\\n  a --> b" },
+                ],
+                assumptions: [
+                    { id: "AS", ref: "S", text: "社員が使う", status: "confirmed" },
+                    { id: "AU", ref: "U", text: "社員が申請する", status: "confirmed" },
+                ],
+                decisions: [{ id: "K1", text: "画面から申請する", confidence: "confirmed" }],
+            };
+            const readRepoABoard = async (boardId) => {
+                const folder = (await readdir(dataDir)).find((name) => name.startsWith("repo-a-"));
+                return JSON.parse(await readFile(join(dataDir, folder, "boards", boardId + ".json"), "utf8"));
+            };
+            const out = {};
+
+            // Part 1a (P2-2): Delayed request-spec success stays requested on revisit and rejects duplicate requests.
+            const openReqA1 = await canvas.open({ instanceId: "req-a1", input: { boardId: "req-ok", root: repoA } });
+            const urlReqA1 = new URL(openReqA1.url);
+            await updateBoard("req-a1", readyInput);
+            const sentBeforeReq = session.sent.length;
+            const req1Started = defer();
+            const req1Release = defer();
+            session.onSend = async () => {
+                session.onSend = null;
+                req1Started.resolve();
+                await req1Release.promise;
+            };
+            const req1 = post(urlReqA1, "/api/request-spec", { jira: "ABC-10" });
+            await waitFor(req1Started.promise, "request-spec ok start");
+            await canvas.open({ instanceId: "req-b1", input: { boardId: "req-ok", root: repoB } });
+            req1Release.resolve();
+            await req1;
+            const openReqA2 = await canvas.open({ instanceId: "req-a2", input: { boardId: "req-ok", root: repoA } });
+            const urlReqA2 = new URL(openReqA2.url);
+            out.reqOkRevisitState = (await getBoard("req-a2")).specRequest?.state ?? null;
+            out.reqOkDuplicateStatus = (await post(urlReqA2, "/api/request-spec", { jira: "ABC-10" })).status;
+            out.reqOkSentCount = session.sent.length - sentBeforeReq;
+
+            await canvas.open({ instanceId: "idle-b", input: { root: repoB } });
+            session.emit("session.idle");
+            const back = await canvas.open({ instanceId: "idle-a", input: { boardId: "req-ok", root: repoA } });
+            assert.equal((await getBoard("idle-a")).specRequest, null);
+            assert.equal((await post(new URL(back.url), "/api/request-spec", { jira: "ABC-10" })).status, 200);
+
+            // An idle result joins a cold board read. Closing must include
+            // the resulting save even though no save timer exists yet.
+            await getBoard("idle-a");
+            await canvas.open({ instanceId: "idle-b", input: { root: repoB } });
+            await canvas.open({ instanceId: "other-a", input: { root: repoA } });
+            await canvas.onClose();
+            const loading = defer(), releaseLoad = defer();
+            globalThis.__sudoBoardTestFs = {
+                async readFile(real, file, ...args) {
+                    if (basename(file) === "req-ok.json") {
+                        loading.resolve();
+                        await releaseLoad.promise;
+                    }
+                    return real(file, ...args);
+                },
+            };
+            const reading = getBoard("req-ok");
+            await waitFor(loading.promise, "cold request read");
+            session.emit("session.idle");
+            const closing = canvas.onClose();
+            releaseLoad.resolve();
+            await waitFor(closing, "save joined to read");
+            assert.equal((await readRepoABoard("req-ok")).specRequest, null);
+            assert.equal((await reading).specRequest, null);
+            delete globalThis.__sudoBoardTestFs;
+
+            const urlShort = new URL((await canvas.open({ instanceId: "short", input: { boardId: "short" } })).url);
+            await updateBoard("short", readyInput);
+            const short = holdSend(session);
+            const shortRequest = post(urlShort, "/api/request-spec", { jira: "ABC-12" });
+            await short.started;
+            assert.equal((await getBoard("short")).specRequest.state, "requested");
+            await canvas.open({ instanceId: "idle-b", input: { root: repoB } });
+            session.emit("session.idle");
+            short.release();
+            await shortRequest;
+            await canvas.open({ instanceId: "short", input: { root: repoA } });
+            assert.equal((await getBoard("short")).specRequest, null);
+
+            // Part 1b (P2-2): Delayed request-spec failure after revisiting A restores prior agent "生成不可".
+            const openReqFA1 = await canvas.open({ instanceId: "reqf-a1", input: { boardId: "req-fail", root: repoA } });
+            const urlReqFA1 = new URL(openReqFA1.url);
+            await updateBoard("reqf-a1", readyInput);
+            await updateBoard("reqf-a1", { specRequest: { result: "unavailable", reasons: ["O が未作成です"] } });
+            const reqFStarted = defer();
+            const reqFRelease = defer();
+            session.onSend = async () => {
+                session.onSend = null;
+                reqFStarted.resolve();
+                await reqFRelease.promise;
+                throw new Error("offline");
+            };
+            const reqFail = post(urlReqFA1, "/api/request-spec", { jira: "ABC-11" });
+            await waitFor(reqFStarted.promise, "request-spec fail start");
+            await canvas.open({ instanceId: "reqf-b1", input: { boardId: "req-fail", root: repoB } });
+            await canvas.open({ instanceId: "reqf-a2", input: { boardId: "req-fail", root: repoA } });
+            reqFRelease.resolve();
+            await reqFail;
+            const restoredReq = (await getBoard("reqf-a2")).specRequest;
+            out.reqFailRestored = restoredReq ? { state: restoredReq.state, by: restoredReq.by, reasons: restoredReq.reasons } : null;
+
+            // Part 2a (P2-3): onClose flushes saveTimers scheduled while waiting on pendingWrites (instances.json).
+            const openClA1 = await canvas.open({ instanceId: "cl-a1", input: { boardId: "close-late", root: repoA } });
+            const urlClA1 = new URL(openClA1.url);
+            await updateBoard("cl-a1", { spec: { path: specRelPath } });
+            const clApproveStarted = defer();
+            const clApproveRelease = defer();
+            session.onSend = async () => {
+                session.onSend = null;
+                clApproveStarted.resolve();
+                await clApproveRelease.promise;
+                throw new Error("offline");
+            };
+            const clApproving = post(urlClA1, "/api/approve-spec", { rev: 1 });
+            await waitFor(clApproveStarted.promise, "close-late approve start");
+            await canvas.open({ instanceId: "cl-b1", input: { boardId: "close-late", root: repoB } });
+
+            const clInstStarted = defer();
+            const releaseClInst = defer();
+            let clInstHeld = false;
+            globalThis.__sudoBoardTestFs = {
+                writeFile: async (realWriteFile, file, ...rest) => {
+                    if (!clInstHeld && basename(String(file)).startsWith("instances.json.") && String(file).includes("repo-a-")) {
+                        clInstHeld = true;
+                        clInstStarted.resolve();
+                        await releaseClInst.promise;
+                    }
+                    return realWriteFile(file, ...rest);
+                },
+            };
+            await canvas.open({ instanceId: "cl-a2", input: { boardId: "close-late", root: repoA } });
+            await waitFor(clInstStarted.promise, "close-late instances.json write");
+            const closing1 = canvas.onClose();
+            clApproveRelease.resolve();
+            await clApproving;
+            releaseClInst.resolve();
+            await closing1;
+            delete globalThis.__sudoBoardTestFs;
+            out.closeLateDiskStatus = (await readRepoABoard("close-late")).spec.status;
+            out.closeLateLiveStatus = (await getBoard("cl-a2")).spec.status;
+
+            // Part 2b (P2-3): Continuous updates during onClose yield to a waiting open() after one flush pass,
+            // while still persisting the latest update via adoptRoot.
+            await canvas.open({ instanceId: "cont-a", input: { boardId: "cont", title: "Initial", root: repoA } });
+            await canvas.onClose();
+            const w1Started = defer();
+            const releaseW1 = defer();
+            let w1Held = false;
+            let switchStarted = false;
+            let writesBeforeSwitch = 0;
+            globalThis.__sudoBoardTestFs = {
+                realpath(real, path) {
+                    if (path === repoB) switchStarted = true;
+                    return real(path);
+                },
+                writeFile: async (realWriteFile, file, ...rest) => {
+                    const name = basename(String(file));
+                    if (name.startsWith("cont.json.") && String(file).includes("repo-a-")) {
+                        if (!switchStarted) writesBeforeSwitch += 1;
+                        if (!w1Held) {
+                            w1Held = true;
+                            w1Started.resolve();
+                            await releaseW1.promise;
+                        }
+                    }
+                    return realWriteFile(file, ...rest);
+                },
+            };
+            await updateBoard("cont-a", { title: "Pass 1" });
+            const contClosing = canvas.onClose().then(async () => { out.titleAtClose = (await readRepoABoard("cont")).title; });
+            await waitFor(w1Started.promise, "cont first write");
+            const contSwitchB = canvas.open({ instanceId: "cont-b", input: { boardId: "cont", title: "Cont B", root: repoB } });
+            await updateBoard("cont-a", { title: "During Close" });
+            releaseW1.resolve();
+            await Promise.all([contClosing, contSwitchB]);
+            delete globalThis.__sudoBoardTestFs;
+            out.writesBeforeSwitch = writesBeforeSwitch;
+            out.contFinalDiskTitle = (await readRepoABoard("cont")).title;
+
+            await canvas.onClose();
+            console.log(JSON.stringify(out));
+            process.exit(0);
+        `;
+        const env = { ...process.env, SUDO_BOARD_DATA_DIR: dataDir, SUDO_BOARD_PANEL_GRACE_MS: "0" };
+        delete env.SUDO_BOARD_PROJECT_ROOT;
+        const { stdout } = await promisify(execFile)(process.execPath, ["--import", REGISTER_STUB_URL, "--input-type=module", "-e", script], { env, cwd: elsewhere });
+        const out = JSON.parse(stdout.trim().split("\n").at(-1));
+
+        assert.equal(out.reqOkRevisitState, "requested", "same-process revisit must preserve active request-spec");
+        assert.equal(out.reqOkDuplicateStatus, 409, "duplicate request-spec after revisit must be refused");
+        assert.equal(out.reqOkSentCount, 1);
+        assert.deepEqual(out.reqFailRestored, { state: "unavailable", by: "agent", reasons: ["O が未作成です"] }, "failed request-spec after revisit must restore prior agent unavailable state");
+
+        assert.equal(out.closeLateLiveStatus, "draft");
+        assert.equal(out.closeLateDiskStatus, "draft", "first onClose must flush saves scheduled while waiting on pendingWrites");
+        assert.equal(out.titleAtClose, "During Close");
+        assert.equal(out.writesBeforeSwitch, 1, "onClose must yield to a queued open() after completing its flush pass");
+        assert.equal(out.contFinalDiskTitle, "During Close", "updates scheduled during onClose must still persist before switching");
+    } finally {
+        await rm(scratch, { recursive: true, force: true });
+    }
+});
+
+test("update_board detects concurrent updates or clear during spec read, and two failed sends clear busy", async () => {
+    const scratch = await mkdtemp(join(tmpdir(), "sudo-board-conflict-busy-"));
+    try {
+        const repoA = join(scratch, "repo-a");
+        const elsewhere = join(scratch, "elsewhere");
+        const specRelPath = ".github/specs/ABC-30/spec.md";
+        for (const dir of [join(repoA, ".git"), join(repoA, ".github", "specs", "ABC-30"), elsewhere]) await mkdir(dir, { recursive: true });
+        await writeFile(join(repoA, ".github", "specs", "ABC-30", "spec.md"), SPEC, "utf8");
+        const script = `
+            import { basename } from "node:path";
+            ${childSetup}
+            const repoA = ${JSON.stringify(repoA)};
+            const specRelPath = ${JSON.stringify(specRelPath)};
+            const out = {};
+
+            // Part 1a (P2-4): Earlier update_board reading spec.md must not overwrite a later update_board.
+            await canvas.open({ instanceId: "u-inst", input: { boardId: "upd-race", title: "Start", root: repoA } });
+            const r1Started = defer();
+            const r1Release = defer();
+            globalThis.__sudoBoardTestFs = {
+                readFile: async (realReadFile, file, ...rest) => {
+                    if (basename(String(file)) === "spec.md") {
+                        delete globalThis.__sudoBoardTestFs;
+                        r1Started.resolve();
+                        await r1Release.promise;
+                    }
+                    return realReadFile(file, ...rest);
+                },
+            };
+            const u1 = updateBoard("u-inst", { title: "Earlier", stage: { current: "S" }, spec: { path: specRelPath } });
+            await waitFor(r1Started.promise, "u1 spec.md read");
+            const u2Res = await updateBoard("u-inst", { title: "Later", stage: { current: "U" } });
+            r1Release.resolve();
+            const u1Res = await u1;
+            const afterU = await getBoard("u-inst");
+            out.u1Ok = u1Res.ok;
+            out.u2Ok = u2Res.ok;
+            out.afterUTitle = afterU.title;
+            out.afterUStage = afterU.stage.current;
+            out.afterUSpec = afterU.spec;
+
+            // Part 1b (P2-4): Earlier update_board reading spec.md must not apply onto a board cleared meanwhile.
+            await canvas.open({ instanceId: "uc-inst", input: { boardId: "upd-clear", title: "Clear Target", root: repoA } });
+            const r2Started = defer();
+            const r2Release = defer();
+            globalThis.__sudoBoardTestFs = {
+                readFile: async (realReadFile, file, ...rest) => {
+                    if (basename(String(file)) === "spec.md") {
+                        delete globalThis.__sudoBoardTestFs;
+                        r2Started.resolve();
+                        await r2Release.promise;
+                    }
+                    return realReadFile(file, ...rest);
+                },
+            };
+            const uc1 = updateBoard("uc-inst", {
+                decisions: [{ id: "K1", text: "古い決定", confidence: "confirmed" }],
+                spec: { path: specRelPath },
+            });
+            await waitFor(r2Started.promise, "uc1 spec.md read");
+            const clearRes = await clearBoard("uc-inst");
+            r2Release.resolve();
+            const uc1Res = await uc1;
+            const afterClear = await getBoard("uc-inst");
+            out.uc1Ok = uc1Res.ok;
+            out.clearOk = clearRes.ok;
+            out.afterClearDecisions = afterClear.decisions.length;
+            out.afterClearSpec = afterClear.spec;
+
+            // Part 2 (P2-5): Two concurrent failed sends in the same generation must clear agentActivity.busy.
+            const openB1 = await canvas.open({ instanceId: "bf-1", input: { boardId: "busy-fail-1", root: repoA } });
+            const openB2 = await canvas.open({ instanceId: "bf-2", input: { boardId: "busy-fail-2", root: repoA } });
+            const urlB1 = new URL(openB1.url);
+            const urlB2 = new URL(openB2.url);
+            const agentOf = async (url) => (await (await fetch(url.origin + "/api/board?" + url.searchParams.toString())).json()).agent;
+
+            const sentBefore = session.sent.length;
+            const s1Started = defer();
+            const s1Release = defer();
+            const s2Started = defer();
+            const s2Release = defer();
+            let sendIdx = 0;
+            session.onSend = async () => {
+                const idx = ++sendIdx;
+                if (idx === 1) {
+                    s1Started.resolve();
+                    await s1Release.promise;
+                    throw new Error("request timed out");
+                }
+                session.onSend = null;
+                s2Started.resolve();
+                await s2Release.promise;
+                throw new Error("request timed out");
+            };
+            const p1 = post(urlB1, "/api/submit", { comment: "first fail" });
+            await waitFor(s1Started.promise, "first failing send");
+            const p2 = post(urlB2, "/api/submit", { comment: "second fail" });
+            await waitFor(s2Started.promise, "second failing send");
+
+            s1Release.resolve();
+            out.fail1Status = (await p1).status;
+            out.busyAfterFirstFail = (await agentOf(urlB1)).busy;
+
+            s2Release.resolve();
+            out.fail2Status = (await p2).status;
+            out.busyAfterSecondFail = (await agentOf(urlB1)).busy;
+            out.failedSendsDelivered = session.sent.length - sentBefore;
+
+            // An active SDK turn stays busy even if a board send fails, until session.idle arrives.
+            session.emit("assistant.turn_start", { data: {} });
+            session.failWith = "request timed out";
+            out.failDuringTurnStatus = (await post(urlB1, "/api/submit", { comment: "during turn" })).status;
+            session.failWith = null;
+            out.busyDuringTurnAfterFail = (await agentOf(urlB1)).busy;
+            session.emit("session.idle");
+            out.busyAfterIdle = (await agentOf(urlB1)).busy;
+
+            await canvas.onClose();
+            console.log(JSON.stringify(out));
+            process.exit(0);
+        `;
+        const env = { ...process.env, SUDO_BOARD_DATA_DIR: join(scratch, "data"), SUDO_BOARD_PANEL_GRACE_MS: "0" };
+        delete env.SUDO_BOARD_PROJECT_ROOT;
+        const { stdout } = await promisify(execFile)(process.execPath, ["--import", REGISTER_STUB_URL, "--input-type=module", "-e", script], { env, cwd: elsewhere });
+        const out = JSON.parse(stdout.trim().split("\n").at(-1));
+
+        assert.equal(out.u2Ok, true);
+        assert.equal(out.u1Ok, false, "update_board must reject when another update committed during spec read");
+        assert.equal(out.afterUTitle, "Later");
+        assert.equal(out.afterUStage, "U");
+        assert.equal(out.afterUSpec, null);
+
+        assert.equal(out.clearOk, true);
+        assert.equal(out.uc1Ok, false, "update_board must reject when board was cleared during spec read");
+        assert.equal(out.afterClearDecisions, 0);
+        assert.equal(out.afterClearSpec, null);
+
+        assert.equal(out.fail1Status, 409);
+        assert.equal(out.busyAfterFirstFail, true, "busy stays true while the second send is still in flight");
+        assert.equal(out.fail2Status, 409);
+        assert.equal(out.busyAfterSecondFail, false, "busy clears once both concurrent sends fail");
+        assert.equal(out.failedSendsDelivered, 0);
+        assert.equal(out.failDuringTurnStatus, 409);
+        assert.equal(out.busyDuringTurnAfterFail, true, "failed board send must not clear an active SDK turn");
+        assert.equal(out.busyAfterIdle, false);
+    } finally {
+        await rm(scratch, { recursive: true, force: true });
+    }
+});
+
 test("a board file that cannot be parsed is set aside, not overwritten", async () => {
-    const dir = await boardsDir();
+    const dir = await prepareBoardsDir();
     await writeFile(join(dir, "broken.json"), "{ this is not json", "utf8");
     const board = await openBoard("broken");
     assert.equal((await board.get()).diagrams.length, 0);

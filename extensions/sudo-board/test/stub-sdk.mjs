@@ -13,8 +13,10 @@ export async function joinSession({ canvases }) {
         rejectOptions: false,
         delayMs: 0,
         failWith: null,
+        onSend: null,
         async send(message) {
             session.calls += 1;
+            if (session.onSend) await session.onSend(message);
             if (session.delayMs) await new Promise((resolve) => setTimeout(resolve, session.delayMs));
             if (session.failWith) throw new Error(session.failWith);
             if (session.rejectOptions && Object.keys(message).length > 1) throw new Error("unknown option");
