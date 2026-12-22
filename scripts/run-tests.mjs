@@ -17,6 +17,10 @@ const BOARD_DIR = path.join(ROOT, "extensions", "sudo-board");
 const EXAMPLE_DIR = path.join(ROOT, "examples", "meeting-room-checkin", "repo");
 const BOARD_REGISTER_URL = pathToFileURL(path.join(BOARD_DIR, "test", "register-stub.mjs")).href;
 const TEST_FILE_RE = /^.+\.test\.m?js$/;
+// node --test は引数（相対パス）を内部の glob 実装（minimatch ベース）でパターンとして再解釈する。
+// glob で意味を持つ文字（* ? [ ] { } ( ) ! \、および先頭の #）を含むパスは
+// 自分自身に一致せず実行対象から漏れるため、明示的にエラーにする。
+const GLOB_SPECIAL_PATH_RE = /^#|[*?[\]{}()!\\]/;
 
 function collectTestFiles(testDir, cwd) {
   const found = [];
@@ -53,6 +57,14 @@ function resolveTaskArgs(task) {
   if (files.length === 0) {
     throw new Error(
       `テストファイル (*.test.js / *.test.mjs) が 1 件も見つかりません: ${task.testDir}`,
+    );
+  }
+  const invalidFiles = files.filter((file) => GLOB_SPECIAL_PATH_RE.test(file));
+  if (invalidFiles.length > 0) {
+    throw new Error(
+      `テストファイルのパスに glob 特殊文字（* ? [ ] { } ( ) ! \\ や先頭の #）が含まれています。` +
+        `node --test の glob 解釈で検査漏れになるため、ファイル名（またはディレクトリ名）を変更してください:\n` +
+        invalidFiles.map((file) => `  - ${file}`).join("\n"),
     );
   }
   return [...task.testArgs, ...files];
