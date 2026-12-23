@@ -416,7 +416,7 @@ import { pendingInputs, toggleState } from "./inputs.js";
   // that are wrong, then accepts the rest shown here in one go. Each is saved as its own
   // verdict, so any of them can still be changed or taken back before sending.
   function acceptRest(key, assumptions) {
-    const rest = assumptions.filter((a) => a.status === "hypothesis" && /^暫定値\s*[:：]/.test(a.text));
+    const rest = assumptions.filter((a) => a.status === "hypothesis" && /^暫定値\s*[:：]/.test(a.text) && !inputs.failed(assumptionKey(a)));
     if (!rest.length) return null;
     return h(
       "div",
@@ -428,8 +428,12 @@ import { pendingInputs, toggleState } from "./inputs.js";
         text: `残りの暫定値 ${rest.length} 件はこのままでよい`,
         dataset: { key: `accept:${key}` },
         onclick: () => {
-          // A verdict still on its way to the server is the person's latest word: leave it.
-          for (const a of rest) if (!inputs.busy(assumptionKey(a))) saveAssumption(a, "confirmed");
+          // A verdict on its way to the server, or one that could not be saved, is the
+          // person's latest word on that value: leave it.
+          for (const a of rest) {
+            const key = assumptionKey(a);
+            if (!inputs.busy(key) && !inputs.failed(key)) saveAssumption(a, "confirmed");
+          }
         },
       }),
     );

@@ -62,6 +62,7 @@ export function pendingInputs(post, onChange) {
     failureCount: () => failures.size,
     failure: () => failures.values().next().value,
     busy: (key) => saves.has(key) || timers.has(key),
+    failed: (key) => failures.has(key),
     discard: (key) => failures.delete(key),
   };
 }
