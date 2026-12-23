@@ -1,4 +1,4 @@
-# sudoモデリングキット（GitHub Copilot 用）v0.8.0
+# sudoモデリングキット（GitHub Copilot 用）v0.9.0
 
 実装に入る前に、要望と仕様を 4 つの図（S システム関連図 / U ユースケース図 / O オブジェクト図 / D ドメインモデル図）で整理するためのキットです。
 
@@ -90,7 +90,7 @@ Copy-Item -Recurse <kit>\extensions\sudo-board .github\extensions\
 
 3. チャットで[出力先](#出力先)を選ぶ。既存のプロジェクトで実行した場合、エージェントはそのあと、実行時のルートディレクトリから関係するコードと文書を読みます。スキルは、読むだけにして変更や実行をしないこと、秘密情報の入るファイルを開かないことを指示しています。読んだ結果は `as-is.md` に残り、ボードには「現状」の図と、引き継ぐかどうかを確かめる仮定として出ます。
 4. ボードに S の叩き台と、仮定・質問が出る。仮定に「合っている / 違う」を付け、質問に答え、「回答を送る」を押す。図の要素をクリックすると、その要素へのコメントを書き始められる。
-5. エージェントが図を直し、次の質問（分かれ目だけ、0〜3 問）と、細部の暫定値の一覧を出す。暫定値は、一覧を見たら補足に「一覧を確認した」と書き、直したいものに「違う」を付ける。確認の明言がないと、未判定の値は仮置きのままになる。これを S → U → O ⇄ D と繰り返す（D は O の具体例から抽象化し、描いた D はまた O で確かめる）。
+5. エージェントが図を直し、次の質問（分かれ目だけ、0〜3 問）と、細部の暫定値の一覧を出す。暫定値は、直したいものにだけ「違う」を付け、図の下の「残りの暫定値 N 件はこのままでよい」を押す。押さなければ、未判定の値は仮置きのままになる。これを S → U → O ⇄ D と繰り返す（D は O の具体例から抽象化し、描いた D はまた O で確かめる）。
 6. 区切りで頼めること:
    - 「ビジネス側への確認資料を作って」
    - 「受入基準の下書きにして」
@@ -98,7 +98,7 @@ Copy-Item -Recurse <kit>\extensions\sudo-board .github\extensions\
 7. 固まったら「仕様にまとめて」と頼む。エージェントが、未確認なら JIRA ID を聞き、文字だけの仕様の下書きをファイルに書く。未確認のものは、消さずに仕様の「未確定事項と仮定」に載る。ボードの「仕様」タブにそのファイルの内容が出るので、読んで、指摘があれば ID の付いた行をクリックしてコメントを返し、よければ「この仕様で確定する」を押す。
 8. 受入テストが要るときは「受入テストケースを作って」と頼む。代表的なユースケースと、ルールの主な境界だけのテストケースが、仕様と同じフォルダに Markdown で出る。
 
-モデリングの途中でも、ボードの右上の「仕様を出す」で、いまの内容から仕様の下書きを出せます（確認済みの JIRA ID は空欄でかまいません）。図や確認がまだ足りないとき、保留が多すぎるときは、ボードかエージェントが「生成不可」と理由を表示します。その後の更新条件は [引き渡しの手順](skills/sudo-modeling/references/handoff.md#仕様を更新する条件) にあります。
+モデリングの途中でも、ボードの右上の「仕様を出す」で、いまの内容から仕様の下書きを出せます（確認済みの JIRA ID は空欄でかまいません）。まだ送っていない回答と、補足の欄に書いた内容も一緒に届きます。図や確認がまだ足りないとき、保留が多すぎるときは、ボードかエージェントが「生成不可」と理由を表示します。その後の更新条件は [引き渡しの手順](skills/sudo-modeling/references/handoff.md#仕様を更新する条件) にあります。
 
 ### 出力先
 
@@ -222,4 +222,4 @@ HTML は、スキルに同梱のスクリプト（`skills/sudo-modeling/scripts/
   - [AI時代に改めて考える、ドメイン駆動設計](https://speakerdeck.com/littlehands/aishi-dai-nigai-metekao-eru-domeinqu-dong-she-ji-moderinguga-aihenogong-tong-yan-yu-ninaru)
   - [DDD×仕様駆動で回す高品質開発のプロセス設計](https://speakerdeck.com/littlehands/dddxshi-yang-qu-dong-dehui-sugao-pin-zhi-kai-fa-nopurosesushe-ji)
 - canvas 拡張の仕組み: [Working with canvas extensions in the GitHub Copilot app](https://docs.github.com/en/copilot/how-tos/github-copilot-app/working-with-canvas-extensions)
-- 図の描画: [Mermaid](https://mermaid.js.org/)（[MIT](extensions/sudo-board/public/vendor/MERMAID-LICENSE)）。[Pele、DOMPurify、regenerator-runtime、Lodash（Underscore.js を含む）、js-yaml、dayjs の通知](extensions/sudo-board/public/vendor/MERMAID-THIRD_PARTY_NOTICES)も同梱しています。[同梱の Mermaid を更新する手順](skills/sudo-modeling/references/spec-html.md#同梱の-mermaid-を更新する)
+- 図の描画: [Mermaid](https://mermaid.js.org/)（[MIT](extensions/sudo-board/public/vendor/MERMAID-LICENSE)）。[Pele、DOMPurify、regenerator-runtime、Lodash（Underscore.js を含む）、js-yaml、dayjs、D3、chevrotain、langium、marked、roughjs などの通知](extensions/sudo-board/public/vendor/MERMAID-THIRD_PARTY_NOTICES)も同梱しています。[同梱の Mermaid を更新する手順](skills/sudo-modeling/references/spec-html.md#同梱の-mermaid-を更新する)

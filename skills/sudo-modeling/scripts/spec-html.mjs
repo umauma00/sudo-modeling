@@ -14,7 +14,7 @@ import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const GENERATOR = "sudo-modeling spec-html 6";
+const GENERATOR = "sudo-modeling spec-html 7";
 const MERMAID_CDN = "https://cdn.jsdelivr.net/npm/@mermaid-js/tiny@12.4.1/dist/mermaid.tiny.js";
 const MERMAID_SRI = "sha384-x9RSAz8mJeMvH9PLlc62l/dxoYhNFVxs+Mpv1tFWF6M0TfP4Os3TMf6OsdbUXe0x";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -467,12 +467,32 @@ function renderStates(blocks, model, modelRel) {
   return `${figs}\n${genericBlocks(blocks)}`;
 }
 
+// 「次に、」「〜について、」のような前置きの後ろの「システムが」。人の操作が続くものは拾わない。
+function subjectAfterLead(sentence, actors) {
+  const rest = sentence.replace(/^(?:(?:次に|続いて|つづいて|最後に)[、,]?\s*|(?:まず|さらに|また|そして|(?:夜間|深夜|早朝|毎[^、,。がは]*)に?)[、,]\s*)+/, "");
+  const subject = rest.match(/^(?:.+(?:(?:について|に対して)は?|を受けて|に応じて|に基づいて|に従って|ために?)[、,]\s*)?(?:この)?システム[がは]/);
+  if (!subject) return null;
+  const body = rest.slice(subject[0].length);
+  const person = `(?:${[...actors.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), "[\\p{Script=Han}\\p{Script=Katakana}ー]*(?:者|員|担当)"].join("|")})`;
+  // 「社員は、〜について、システムが正しいかを確認する」
+  if (new RegExp(`^${person}[がは][、,]`, "u").test(rest)) return null;
+  // 「システムが止まっていないかを利用者が確かめる」
+  if (new RegExp(`を[、,]?\\s*${person}[がは]`, "u").test(body)) return null;
+  // 「システムが表示した番号を控える」は、示されたものに対する人の操作
+  if (/^[^、,。]*?(?:表示した|表示する|表示している|提示した|提示する|(?<![表提明指])示(?:した|す)|出した|送った|発行した)(?=[^、,。こ])/.test(body)) return null;
+  return subject;
+}
+
 function isSystemStep(text, actors) {
   // 条件節の途中にも読点が入る。句点を越えて別の文の主語は拾わない。
-  const sentence = text.split("。", 1)[0].replace(/^(?:たとえば|例えば)[、,]\s*/, "");
+  let sentence = text.split("。", 1)[0].replace(/^(?:たとえば|例えば)[、,]\s*/, "");
   // 条件節にも「システムが」があれば、最後の条件節に続く主語を優先する。
-  const subject = sentence.match(/^(?:.+(?:ば|たら|なら|と|(?:とき|場合|時|際)に?は?|(?:あと|後)[でに]?)[、,]\s*)?(?:この)?システム[がは]/);
-  if (!subject) return false;
+  let subject = sentence.match(/^(?:.+(?:ば|たら|なら|と|(?:とき|場合|時|際)に?は?|(?:あと|後)[でに]?)[、,]\s*)?(?:この)?システム[がは]/);
+  if (!subject) {
+    subject = subjectAfterLead(sentence, actors);
+    if (!subject) return false;
+    sentence = subject.input;
+  }
   const body = sentence.slice(subject[0].length);
   // 表示内容を確認するのは人。確認者が明記される場合もある。
   if (/表示(?:され|し)(?:てい)?(?:る|た)(?:こと|の)を(?:[^、,。]+[がは])?(?:確認する|確かめる)/.test(body)) return false;

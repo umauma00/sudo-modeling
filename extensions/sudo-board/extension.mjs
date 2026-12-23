@@ -633,7 +633,10 @@ function specReadiness(board) {
     if (!drawn("U")) reasons.push("誰がどんな操作をするか（U ユースケース図）が、まだ描かれていません。");
     const checked = c.assumptions.confirmed + c.decisions.confirmed;
     if (checked === 0) reasons.push("人が確かめた仮定や決定が、まだ 1 つもありません。");
-    else if (c.open > checked) reasons.push(`保留が多すぎます。未確認が ${c.open} 件あり、確かめたもの（${checked} 件）より多く残っています。`);
+    else if (c.open > checked) {
+        const provisional = board.assumptions.filter((a) => a.status === "hypothesis" && /^暫定値\s*[:：]/.test(a.text)).length;
+        reasons.push(`保留が多すぎます。未確認が ${c.open} 件あり、確かめたもの（${checked} 件）より多く残っています。${provisional ? `うち ${provisional} 件は暫定値で、図の下の「残りの暫定値…はこのままでよい」でまとめて確かめられます。` : ""}`);
+    }
     return { ok: reasons.length === 0, reasons, open: c.open, checked, waiting: c.waiting };
 }
 
@@ -1700,7 +1703,7 @@ async function serveBoard(req, res, url, board, body) {
     }
 
     if (req.method === "POST" && url.pathname === "/api/request-spec") {
-        const result = await requestSpec(board, body.jira);
+        const result = await requestSpec(board, body.jira, { comment: cleanText(body.comment, LIMITS.text), context: cleanText(body.context, 120) });
         return sendJson(res, result.ok ? 200 : result.status || 409, result);
     }
 
@@ -1756,20 +1759,22 @@ function answerLines(pending) {
     return lines;
 }
 
+function commentLines(comment, context) {
+    return comment ? [`## 補足・指摘${context ? `（表示中: ${context}）` : ""}`, comment, ""] : [];
+}
+
 const OUTPUT_STEP = "最初に outputs.md に従い、このセッションで選んだ出力先を使う。未選択なら既存の場所を示して確認し、新規なら 3 択をチャットで出す。確認とパスの検証が済むまで書き込まない。";
 
 function buildPrompt(board, pending, comment, context) {
     const lines = [`sudoボード「${board.title}」（boardId: ${board.boardId}）で、ユーザーが回答しました。`, "", ...answerLines(pending)];
-    if (comment) {
-        lines.push(`## 補足・指摘${context ? `（表示中: ${context}）` : ""}`, comment, "");
-    }
+    lines.push(...commentLines(comment, context));
     lines.push(
         "sudo-modeling スキルの手順で続けてください。",
         OUTPUT_STEP,
         "「仕様を出す」の確認への回答なら、押し直しを待たずに handoff.md の 7 に従って同じ依頼を再開する。",
         `1. 回答を決定として記録する（update_board の decisions）。確度は答え方で決める。言い切った回答は confirmed、「たぶん」「とりあえず」のような留保つきは hypothesis、「分からない」は unverified。by には、回答した人の名前が分かるときだけ名前を書き、分からなければ「ボードの回答」と書く。${pending.diagrams.length ? "「この図で合っている」とされた図は、「（図のタイトル）の図は、人が見て合っていると確かめた」という confirmed の決定にし、ref にその図の id を付ける。取り消されたときは、その決定を hypothesis に戻す。" : ""}`,
         "2. 影響する図・仮定・用語を更新し、回答済みの質問は closed: true にする。「違う」とされた仮定は、正しい内容が分かれば決定に残して remove する。分からなければ新しい質問にして、仮定は remove する。",
-        "3. 次の分かれ目（違っていたら作る範囲・データの形・業務のルールが変わるもの）だけを、図を指す選択式の質問にして、update_board の questions でボードに出す（0〜3 問。なければ出さない）。チャットにだけ書かない。新しい質問には、まだ使っていない id を付ける。選択肢に「その他」「どれでもない」は入れない（ボードに自由記述欄がある）。質問がないときは、stage.note に次に何をするかを書く。新しく描いた図には、描くために置いた仮定（暫定値を含む）を必ず ref で付ける。細部は質問にせず、暫定値の一覧にする。質問は増やさず、補足に「一覧を確認した」と添えてもらう。前の一覧の確認が明示されなければ、未判定の暫定値は hypothesis のままにする。確認が明示され、修正も留保もない項目だけ、get_board でその仮定を確認し、必ず現在の rev と一緒に status: \"confirmed\" を送る。",
+        "3. 次の分かれ目（違っていたら作る範囲・データの形・業務のルールが変わるもの）だけを、図を指す選択式の質問にして、update_board の questions でボードに出す（0〜3 問。なければ出さない）。チャットにだけ書かない。新しい質問には、まだ使っていない id を付ける。選択肢に「その他」「どれでもない」は入れない（ボードに自由記述欄がある）。質問がないときは、stage.note に次に何をするかを書く。新しく描いた図には、描くために置いた仮定（暫定値を含む）を必ず ref で付ける。細部は質問にせず、暫定値の一覧にする。質問は増やさず、図の下の「残りの暫定値 N 件はこのままでよい」を押してもらう。押された暫定値は、上の「仮定への判定」に「合っている」で届く。補足に「一覧を確認した」と書かれたときも確認とみなす。どちらもなければ、未判定の暫定値は hypothesis のままにする。補足で確認が明示され、修正も留保もない項目だけ、get_board でその仮定を確認し、必ず現在の rev と一緒に status: \"confirmed\" を送る。",
         "1〜3 は原則 1 回の update_board でまとめて送る。既存の仮定・決定を confirmed にするときは get_board で確認した現在の rev を添え、文面・ref の変更とは別に送る。",
         "4. 選んだモデルのフォルダ配下のファイルも同じ内容に更新する。仕様がある場合は handoff.md の「仕様を更新する条件」に従う。",
         "出力先の確認と仕様の保存先の報告を除き、チャットには、変わった点と次に見てほしい箇所だけを短く書いてください。質問の全文はチャットに繰り返さないでください。",
@@ -1784,11 +1789,11 @@ function specHtmlStep(path, action) {
     return `spec-html.md に従い、リポジトリのルートで node <スキルのフォルダ>/scripts/spec-html.mjs ${arg || "<仕様のファイルの相対パス>"} を実行して、隣に spec.html を${action}する。前に --inline-mermaid で作ったときは、生成にも検査にも同じ指定を付ける。同じコマンドに --check を付けて「最新」を確かめる。実行環境の制約で作れないときは、その旨をチャットで伝え、spec.md だけで進める。`;
 }
 
-function buildSpecRequestPrompt(board, pending, { jira, path, readiness }) {
+function buildSpecRequestPrompt(board, pending, { jira, path, readiness, comment, context }) {
     const carried = pendingTotal(pending);
     const steps = [];
-    if (carried || readiness.waiting) {
-        steps.push("上の回答と、ボードで反映待ちになっているもの（「違う」とされた仮定、閉じていない回答済みの質問）を、先にいつもの手順でモデルに反映する（決定に記録し、図を直し、質問を閉じる）。新しい質問は出さない。");
+    if (carried || comment || readiness.waiting) {
+        steps.push("上の回答と補足・指摘、ボードで反映待ちになっているもの（「違う」とされた仮定、閉じていない回答済みの質問）を、先にいつもの手順でモデルに反映する（決定に記録し、図を直し、質問を閉じる）。補足に「一覧を確認した」とあれば、修正も留保もない暫定値を、get_board で確かめた現在の rev を付けて confirmed にする。新しい質問は出さない。");
     }
     steps.push(
         "仕様を生成できるかを、handoff.md の「7. 途中で出力を頼まれたとき」の基準で判定する。ボードの機械的な確認は通っているが、中身のつじつまはまだ誰も見ていない。",
@@ -1805,6 +1810,7 @@ function buildSpecRequestPrompt(board, pending, { jira, path, readiness }) {
         `- ボードの集計: 未確認 ${readiness.open} 件、確かめたもの ${readiness.checked} 件、反映待ち ${readiness.waiting} 件`,
         "",
         ...answerLines(pending),
+        ...commentLines(comment, context),
         "sudo-modeling スキルの handoff.md の手順で進めてください。順番を守り、「止まる」に当たったら、その先には進まないでください。",
         OUTPUT_STEP,
         "出力先や JIRA ID の確認で止まるときは、update_board の stage.note に「チャットで出力先を確認中」「ボードで JIRA ID を確認中」などと書く。回答を得たら「仕様を出す」の押し直しを待たずに同じ依頼を続け、確認中の表示は、note を空文字か次の作業の文に書き換えて消す（null では消えない）。",
@@ -1929,7 +1935,7 @@ const SPEC_REQUEST_PATIENCE_MS = 10 * 60 * 1000;
 // The board's "仕様を出す". Answers "生成不可" itself when the board plainly is not ready;
 // otherwise asks the agent, which judges the content and answers with a spec or with
 // "生成不可" of its own.
-function requestSpec(board, rawJira) {
+function requestSpec(board, rawJira, { comment, context }) {
     const sendKey = boardFile(storage, board.boardId);
     if (!session) return { ok: false, message: "Copilot セッションの準備ができていません。少し待ってからもう一度押してください。" };
     if (sendingBoards.has(sendKey)) return { ok: false, message: "送信中です。終わってから、もう一度押してください。" };
@@ -1957,7 +1963,7 @@ function requestSpec(board, rawJira) {
 
     return sendWithAnswers(board, {
         requestId,
-        prompt: buildSpecRequestPrompt(board, pendingUserInput(board), { jira, path, readiness }),
+        prompt: buildSpecRequestPrompt(board, pendingUserInput(board), { jira, path, readiness, comment, context }),
         displayPrompt: "sudoボードから仕様の出力を依頼",
         waiting: "仕様の出力を依頼しました。エージェントが、出せるかを判定します。",
         result: { ok: true, result: "requested", path },
