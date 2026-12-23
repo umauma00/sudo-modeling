@@ -470,11 +470,17 @@ function isSystemStep(text, actors) {
       const rest = body.slice(modifier[0].length);
       // 「社員が、…あと、システムが提示した申請を承認する」の主語は文頭にある。
       const lead = sentence.match(/^([^、,]+?)[がは][、,]/)?.[1];
-      if (actors.some((name) => rest.includes(name + "が") || rest.includes(name + "は")
-        || lead?.endsWith(name))) return false;
+      if (actors.some((name) => lead?.endsWith(name) || sentence.startsWith(name + "は"))) return false;
+      // 「申請した社員が所属する部署」のような修飾節の主語は拾わない。
+      for (const particle of rest.matchAll(/(?:を|から|に|で)[、,]?\s*/g)) {
+        const part = rest.slice(particle.index + particle[0].length);
+        if (actors.some((name) => part.startsWith(name + "が") || part.startsWith(name + "は"))) return false;
+      }
       // 「申請を、総務担当者が承認する」のように欄にない人が操作することもある。
-      if (/を[、,]?\s*[^、,]*?(?:者|員|担当)[がは]/.test(rest)) return false;
-      if (/(?:を|[がは]\s*)(?:選ぶ|読む|確認する|確かめる)$/.test(rest)) return false;
+      if (/を[、,]?\s*[\p{Script=Han}\p{Script=Katakana}ー]*(?:者|員|担当)[がは]/u.test(rest)) return false;
+      // 主語を省いた確認などは、システムが示したものに対する操作に限る。
+      if (/(?:出した|表示した|提示した|送った)$/.test(modifier[0])
+        && /(?:を|[がは]\s*)(?:選ぶ|読む|確認する|確かめる)$/.test(rest)) return false;
     }
   }
   return true;
