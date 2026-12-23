@@ -85,7 +85,7 @@ const TASKS = [
       path.join(EXAMPLE_DIR, ".github", "specs", "NO-JIRA", "room-checkin.spec.md"),
       "--check",
     ],
-    cwd: ROOT,
+    cwd: EXAMPLE_DIR,
   },
   {
     name: "spec-html",

@@ -21,7 +21,7 @@ spec.md は、エージェントが読むために、表を使わない箇条書
 
 ## 作り方
 
-スクリプトは、このスキルのフォルダの `scripts/spec-html.mjs` にある。Node 18 以上で動き、ほかに入れるものはない。リポジトリのルートで、次のように動かす。
+スクリプトは、このスキルのフォルダの `scripts/spec-html.mjs` にある。Node 18 以上で動き、ほかに入れるものはない。リポジトリのルートで、次のように動かす。以下は②の例で、引数は選んだ仕様の相対パスに置き換える（先頭が `-` なら `./` を付ける）。
 
 ```
 node <このスキルのフォルダ>/scripts/spec-html.mjs .github/specs/ABC-123/spec.md
@@ -128,7 +128,9 @@ frontend-design スキル（anthropics/claude-plugins-official）の手順（案
 4. 生成結果が変わるので `GENERATOR` の番号を上げ、作例を作り直す。キットの版も[ルートの README の手順](../../../README.md#直しながら使う)に従って上げる。`npm test` で版の一致、SRI、埋め込み時の通知、作例の `--check` などを確かめる。
 
    ```sh
-   node skills/sudo-modeling/scripts/spec-html.mjs examples/meeting-room-checkin/repo/.github/specs/NO-JIRA/room-checkin.spec.md
+   cd examples/meeting-room-checkin/repo
+   node ../../../skills/sudo-modeling/scripts/spec-html.mjs .github/specs/NO-JIRA/room-checkin.spec.md
+   cd ../../..
    npm test
    ```
 

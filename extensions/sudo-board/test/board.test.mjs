@@ -529,6 +529,10 @@ test("submit sends one prompt with answers, verdicts and the comment", async () 
     const { prompt, displayPrompt, mode } = session.sent.at(-1);
     assert.equal(mode, "enqueue");
     assert.match(displayPrompt, /3 件/);
+    assert.match(prompt, /outputs\.md .*未選択なら既存の場所.*新規なら 3 択/);
+    assert.match(prompt, /選んだモデルのフォルダ/);
+    assert.doesNotMatch(prompt, /docs\/model/);
+    assert.ok(prompt.includes("「仕様を出す」の確認への回答なら、押し直しを待たずに handoff.md の 7 に従って同じ依頼を再開する。"));
     assert.ok(prompt.includes("（boardId: submit）で、ユーザーが回答しました。"));
     assert.ok(prompt.includes("- [Q1] どこから申請しますか？（対象の図: S） → 「両方（補足: まず画面）」"));
     assert.ok(prompt.includes("- [A2] 上長の承認はない（対象の図: S） → 違う: 「20万円以上は上長承認」"));
@@ -1521,7 +1525,7 @@ test("new wording is never confirmed in the same breath; a chat confirmation nam
 
 test("a person confirms the spec on the board: what is confirmed is the file", async () => {
     const board = await openBoard("spec-approve", "備品貸出管理");
-    const path = ".github/specs/ABC-300/spec.md";
+    const path = "docs/specs/ABC-300/spec.md";
     await writeProjectFile(path, SPEC);
     await board.update({
         diagrams: [{ id: "S", kind: "S", mermaid: "flowchart TB\n  a --> b" }],
@@ -1562,6 +1566,7 @@ test("a person confirms the spec on the board: what is confirmed is the file", a
     assert.equal(session.sent.length, sentBefore + 3);
     assert.equal(displayPrompt, "sudoボードで仕様を確定");
     assert.ok(prompt.includes("ユーザーが引き渡し仕様を確定しました。"));
+    assert.match(prompt, /outputs\.md .*パスの検証/);
     // First the checks that can stop it, then the edits.
     assert.ok(prompt.includes("\n1. get_board で、spec.status が confirmed のままであることを確かめる。"));
     assert.equal(state.counts.open, 2, "one hypothesis and one decision nobody verified");
@@ -1676,23 +1681,25 @@ test("仕様を出す: a ready board asks the agent, carrying unsent answers, an
     await board.post("/api/assumption", { id: "A1", status: "confirmed" });
     await board.post("/api/answer", { questionId: "Q1", choice: 0 });
 
-    assert.equal((await board.post("/api/request-spec", { jira: "" })).status, 409, "a JIRA ID is required");
     assert.equal((await board.post("/api/request-spec", { jira: "../x" })).status, 409);
 
     const sentBefore = session.sent.length;
     const res = await board.post("/api/request-spec", { jira: "abc-77" });
-    assert.deepEqual(await res.json(), { ok: true, result: "requested", path: ".github/specs/ABC-77/spec.md" });
+    assert.deepEqual(await res.json(), { ok: true, result: "requested", path: null });
     assert.equal(session.sent.length, sentBefore + 1);
     const { prompt, displayPrompt } = session.sent.at(-1);
     assert.equal(displayPrompt, "sudoボードから仕様の出力を依頼");
     assert.ok(prompt.includes("（boardId: mid-spec）で、ユーザーが「仕様を出す」を押しました。"));
-    assert.ok(prompt.includes("- JIRA ID: ABC-77（ユーザーがボードで入力した値です。聞き直さないでください）"));
-    assert.ok(prompt.includes("- 保存先: .github/specs/ABC-77/spec.md"));
+    assert.ok(prompt.includes("- JIRA ID: ABC-77（ユーザーがボードで入力した値です。②で選んだ ID と食い違うときは書く前に確認し、一致するときは聞き直さないでください）"));
+    assert.ok(prompt.includes("出力先や JIRA ID の確認で止まるときは、update_board の stage.note に「チャットで出力先を確認中」「ボードで JIRA ID を確認中」などと書く。回答を得たら「仕様を出す」の押し直しを待たずに同じ依頼を続け、確認中の表示は、note を空文字か次の作業の文に書き換えて消す（null では消えない）。"));
+    assert.match(prompt, /outputs\.md .*このセッションで選んだ出力先.*3 択/);
+    assert.doesNotMatch(prompt, /\.github\/specs|docs\/specs/);
+    assert.ok(prompt.includes('spec: { path: "<実際の仕様の相対パス>" }'));
     assert.ok(prompt.includes("- [Q1] どこから申請しますか？（対象の図: S） → 「画面」"), "unsent answers go along");
     assert.ok(prompt.includes('specRequest: { result: "unavailable", reasons: [...] }'));
     assert.ok(prompt.includes("「7. 途中で出力を頼まれたとき」"));
     assert.ok(prompt.includes("1 件 1 文で 5 件まで"));
-    assert.match(prompt, /spec-html\.md .*scripts\/spec-html\.mjs \.github\/specs\/ABC-77\/spec\.md .*spec\.html を生成.*--check/);
+    assert.match(prompt, /spec-html\.md .*scripts\/spec-html\.mjs <仕様のファイルの相対パス> .*spec\.html を生成.*--check/);
     assert.ok(prompt.includes("前に --inline-mermaid で作ったときは、生成にも検査にも同じ指定を付ける。"));
     assert.ok(prompt.includes("チャットに spec.md と spec.html の実際の保存先を両方書く"));
     let state = await board.get();
@@ -1703,20 +1710,22 @@ test("仕様を出す: a ready board asks the agent, carrying unsent answers, an
     assert.equal((await board.post("/api/request-spec", { jira: "ABC-77" })).status, 409);
 
     // The agent writes the draft and shows it: the request is answered.
-    await writeProjectFile(".github/specs/ABC-77/spec.md", SPEC);
-    const result = await board.update({ spec: { path: ".github/specs/ABC-77/spec.md" } });
+    await writeProjectFile("plans/team/specs/ABC-77/spec.md", SPEC);
+    const result = await board.update({ spec: { path: "plans/team/specs/ABC-77/spec.md" } });
     assert.equal(result.specRequest, null);
     state = await board.get();
     assert.equal(state.spec.status, "draft");
     assert.equal(state.specRequest, null);
 
-    // Asking again with the same ID keeps the file the board shows.
-    const again = await (await board.post("/api/request-spec", { jira: "ABC-77" })).json();
-    assert.equal(again.path, ".github/specs/ABC-77/spec.md");
+    // Asking again without retyping the ID keeps the file the board shows.
+    const again = await (await board.post("/api/request-spec", { jira: "" })).json();
+    assert.match(session.sent.at(-1).prompt, /確認済みの値を使い、未確認のときだけ/);
+    assert.ok(session.sent.at(-1).prompt.includes("表示中の仕様: plans/team/specs/ABC-77/spec.md"));
+    assert.equal(again.path, "plans/team/specs/ABC-77/spec.md");
     assert.ok(session.sent.at(-1).prompt.includes("いまの内容から引き渡し仕様の下書きを出す依頼です。"));
 });
 
-test("仕様を出す: the agent can answer 生成不可 with reasons; NO-JIRA names the file after the board", async () => {
+test("仕様を出す: the agent can answer 生成不可 with reasons; NO-JIRA leaves the destination to the skill", async () => {
     const board = await openBoard("mid-spec-no");
     await board.update({
         diagrams: [
@@ -1730,7 +1739,8 @@ test("仕様を出す: the agent can answer 生成不可 with reasons; NO-JIRA n
         decisions: [{ id: "K1", text: "画面から申請する", confidence: "confirmed" }],
     });
     const body = await (await board.post("/api/request-spec", { jira: "no-jira" })).json();
-    assert.deepEqual(body, { ok: true, result: "requested", path: ".github/specs/NO-JIRA/mid-spec-no.spec.md" });
+    assert.deepEqual(body, { ok: true, result: "requested", path: null });
+    assert.match(session.sent.at(-1).prompt, /JIRA ID: NO-JIRA/);
 
     let result = await board.update({ specRequest: { result: "unavailable", reasons: ["O の具体例が 1 つもなく、ルールを R に書けません。", ""] } });
     assert.deepEqual(result.warnings, []);

@@ -644,13 +644,6 @@ function cleanJira(value) {
     return /^[A-Z][A-Z0-9_]*-\d+$/.test(id) && id.length <= 40 ? id : null;
 }
 
-// Where the spec for that ID goes. A spec this board already shows keeps its own file.
-function specPathFor(board, jira) {
-    const current = board.spec?.path;
-    if (current && current.startsWith(`.github/specs/${jira}/`)) return current;
-    return jira === "NO-JIRA" ? `.github/specs/NO-JIRA/${board.boardId}.spec.md` : `.github/specs/${jira}/spec.md`;
-}
-
 function applySpecRequest(board, raw, warnings) {
     if (raw === undefined) return false;
     if (raw === null) {
@@ -1763,6 +1756,8 @@ function answerLines(pending) {
     return lines;
 }
 
+const OUTPUT_STEP = "最初に outputs.md に従い、このセッションで選んだ出力先を使う。未選択なら既存の場所を示して確認し、新規なら 3 択をチャットで出す。確認とパスの検証が済むまで書き込まない。";
+
 function buildPrompt(board, pending, comment, context) {
     const lines = [`sudoボード「${board.title}」（boardId: ${board.boardId}）で、ユーザーが回答しました。`, "", ...answerLines(pending)];
     if (comment) {
@@ -1770,12 +1765,14 @@ function buildPrompt(board, pending, comment, context) {
     }
     lines.push(
         "sudo-modeling スキルの手順で続けてください。",
+        OUTPUT_STEP,
+        "「仕様を出す」の確認への回答なら、押し直しを待たずに handoff.md の 7 に従って同じ依頼を再開する。",
         `1. 回答を決定として記録する（update_board の decisions）。確度は答え方で決める。言い切った回答は confirmed、「たぶん」「とりあえず」のような留保つきは hypothesis、「分からない」は unverified。by には、回答した人の名前が分かるときだけ名前を書き、分からなければ「ボードの回答」と書く。${pending.diagrams.length ? "「この図で合っている」とされた図は、「（図のタイトル）の図は、人が見て合っていると確かめた」という confirmed の決定にし、ref にその図の id を付ける。取り消されたときは、その決定を hypothesis に戻す。" : ""}`,
         "2. 影響する図・仮定・用語を更新し、回答済みの質問は closed: true にする。「違う」とされた仮定は、正しい内容が分かれば決定に残して remove する。分からなければ新しい質問にして、仮定は remove する。",
         "3. 次の分かれ目（違っていたら作る範囲・データの形・業務のルールが変わるもの）だけを、図を指す選択式の質問にして、update_board の questions でボードに出す（0〜3 問。なければ出さない）。チャットにだけ書かない。新しい質問には、まだ使っていない id を付ける。選択肢に「その他」「どれでもない」は入れない（ボードに自由記述欄がある）。質問がないときは、stage.note に次に何をするかを書く。新しく描いた図には、描くために置いた仮定（暫定値を含む）を必ず ref で付ける。細部は質問にせず、暫定値の一覧にする。質問は増やさず、補足に「一覧を確認した」と添えてもらう。前の一覧の確認が明示されなければ、未判定の暫定値は hypothesis のままにする。確認が明示され、修正も留保もない項目だけ、get_board でその仮定を確認し、必ず現在の rev と一緒に status: \"confirmed\" を送る。",
         "1〜3 は原則 1 回の update_board でまとめて送る。既存の仮定・決定を confirmed にするときは get_board で確認した現在の rev を添え、文面・ref の変更とは別に送る。",
-        "4. docs/model 配下のファイルも同じ内容に更新する。仕様がある場合は handoff.md の「仕様を更新する条件」に従う。",
-        "仕様の保存先の報告を除き、チャットには、変わった点と次に見てほしい箇所だけを短く書いてください。質問の全文はチャットに繰り返さないでください。",
+        "4. 選んだモデルのフォルダ配下のファイルも同じ内容に更新する。仕様がある場合は handoff.md の「仕様を更新する条件」に従う。",
+        "出力先の確認と仕様の保存先の報告を除き、チャットには、変わった点と次に見てほしい箇所だけを短く書いてください。質問の全文はチャットに繰り返さないでください。",
     );
     return lines.join("\n");
 }
@@ -1783,7 +1780,8 @@ function buildPrompt(board, pending, comment, context) {
 const SPEC_PATH_REPORT = "チャットに spec.md と spec.html の実際の保存先を両方書く（作れなかった HTML は除く）。";
 
 function specHtmlStep(path, action) {
-    return `spec-html.md に従い、リポジトリのルートで node <スキルのフォルダ>/scripts/spec-html.mjs ${path || "<仕様のファイルの相対パス>"} を実行して、隣に spec.html を${action}する。前に --inline-mermaid で作ったときは、生成にも検査にも同じ指定を付ける。同じコマンドに --check を付けて「最新」を確かめる。実行環境の制約で作れないときは、その旨をチャットで伝え、spec.md だけで進める。`;
+    const arg = path?.startsWith("-") ? "./" + path : path;
+    return `spec-html.md に従い、リポジトリのルートで node <スキルのフォルダ>/scripts/spec-html.mjs ${arg || "<仕様のファイルの相対パス>"} を実行して、隣に spec.html を${action}する。前に --inline-mermaid で作ったときは、生成にも検査にも同じ指定を付ける。同じコマンドに --check を付けて「最新」を確かめる。実行環境の制約で作れないときは、その旨をチャットで伝え、spec.md だけで進める。`;
 }
 
 function buildSpecRequestPrompt(board, pending, { jira, path, readiness }) {
@@ -1795,19 +1793,21 @@ function buildSpecRequestPrompt(board, pending, { jira, path, readiness }) {
     steps.push(
         "仕様を生成できるかを、handoff.md の「7. 途中で出力を頼まれたとき」の基準で判定する。ボードの機械的な確認は通っているが、中身のつじつまはまだ誰も見ていない。",
         "生成できないときは、仕様のファイルを書かない。update_board で specRequest: { result: \"unavailable\", reasons: [...] } を送る。reasons には、足りないものと、何が決まれば出せるかを、1 件 1 文で 5 件まで書く。チャットにも「仕様は生成不可」と、その理由を短く書いて、そこで止まる。",
-        `生成できるときは、handoff.md の 1、3、4 のとおりに下書きを書き、${path} に保存する（すでにファイルがあるときは、handoff.md の 2 の 4 を守る）。未確認のものは、すべて「10. 未確定事項と仮定」に載せる。update_board で spec: { path: "${path}" } を送る（text は送らない）。stage は変えない。確定にはしない。`,
-        specHtmlStep(path, "生成"),
+        `生成できるときは、handoff.md の 1〜4 のとおりに下書きを書き、選んだ出力先に保存する（すでにファイルがあるときは、handoff.md の 2 の 4 を守る）。未確認のものは、すべて「10. 未確定事項と仮定」に載せる。update_board で spec: { path: "<実際の仕様の相対パス>" } を送る（text は送らない）。stage.current は変えない。確定にはしない。`,
+        specHtmlStep(null, "生成"),
         SPEC_PATH_REPORT + "あわせて「10. 未確定事項と仮定」の振り分け（実装の前に確かめるもの、仮定のまま渡すもの）の件数だけを短く書く。",
     );
     return [
         `sudoボード「${board.title}」（boardId: ${board.boardId}）で、ユーザーが「仕様を出す」を押しました。モデリングの途中で、いまの内容から引き渡し仕様の下書きを出す依頼です。`,
         "",
-        `- JIRA ID: ${jira}（ユーザーがボードで入力した値です。聞き直さないでください）`,
-        `- 保存先: ${path}`,
+        jira ? `- JIRA ID: ${jira}（ユーザーがボードで入力した値です。②で選んだ ID と食い違うときは書く前に確認し、一致するときは聞き直さないでください）` : "- JIRA ID: 確認済みの値を使い、未確認のときだけ聞いてください。",
+        ...(path ? [`- 表示中の仕様: ${path}（選択や ID と食い違うときは書く前に確認）`] : []),
         `- ボードの集計: 未確認 ${readiness.open} 件、確かめたもの ${readiness.checked} 件、反映待ち ${readiness.waiting} 件`,
         "",
         ...answerLines(pending),
         "sudo-modeling スキルの handoff.md の手順で進めてください。順番を守り、「止まる」に当たったら、その先には進まないでください。",
+        OUTPUT_STEP,
+        "出力先や JIRA ID の確認で止まるときは、update_board の stage.note に「チャットで出力先を確認中」「ボードで JIRA ID を確認中」などと書く。回答を得たら「仕様を出す」の押し直しを待たずに同じ依頼を続け、確認中の表示は、note を空文字か次の作業の文に書き換えて消す（null では消えない）。",
         ...steps.map((step, index) => `${index + 1}. ${step}`),
     ].join("\n");
 }
@@ -1939,7 +1939,7 @@ function requestSpec(board, rawJira) {
     const pendingFor = board.specRequest?.state === "requested" ? Date.now() - Date.parse(board.specRequest.at) : null;
     if (pendingFor !== null && pendingFor < SPEC_REQUEST_PATIENCE_MS) return { ok: false, message: "仕様の出力を依頼したところです。エージェントの答えを待ってください。" };
     const jira = cleanJira(rawJira);
-    if (!jira) return { ok: false, message: "JIRA ID は ABC-123 の形で入れてください。チケットがなければ NO-JIRA と入れてください。" };
+    if (!jira && String(rawJira ?? "").trim()) return { ok: false, message: "JIRA ID は ABC-123 の形で入れてください。チケットがなければ NO-JIRA と入れてください。" };
 
     const readiness = specReadiness(board);
     if (!readiness.ok) {
@@ -1948,7 +1948,7 @@ function requestSpec(board, rawJira) {
         return { ok: true, result: "unavailable", reasons: readiness.reasons };
     }
 
-    const path = specPathFor(board, jira);
+    const path = board.spec?.path || null;
     const before = board.specRequest ? structuredClone(board.specRequest) : null;
     const requestId = randomBytes(8).toString("hex");
     const request = { state: "requested", by: "board", jira, path, reasons: [], at: now(), sessionId: PROCESS_SESSION_ID, requestId };
@@ -1995,6 +1995,7 @@ function buildApprovalPrompt(board, open, waiting, headerLines) {
         `sudoボード「${board.title}」（boardId: ${board.boardId}）で、ユーザーが引き渡し仕様を確定しました。`,
         "",
         "sudo-modeling スキルの「引き渡し」の手順で仕上げてください。順番を守り、「止まる」に当たったら、その先には進まないでください。",
+        OUTPUT_STEP,
         ...steps.map((step, index) => `${index + 1}. ${step}`),
     ].join("\n");
 }
@@ -2341,7 +2342,7 @@ const sudoBoard = createCanvas({
                         description:
                             "実装エージェントに渡す、文字だけの引き渡し仕様。ボードの「仕様」タブに出る。path だけを渡すと、ボードがそのファイルを読んで表示する（ファイルを書き換えたら、もう一度 path を送って読み直させる）。本文か保存先が変わると status は draft に戻る。null か text: \"\" で仕様を消す。",
                         properties: {
-                            path: { type: "string", description: "仕様のファイルの保存先。リポジトリのルートからの相対パス（例: .github/specs/ABC-123/spec.md）。" },
+                            path: { type: "string", description: "仕様のファイルの保存先。リポジトリのルートからの相対パス（例: docs/specs/ABC-123/spec.md）。" },
                             text: { type: "string", description: "通常は送らない。ボードがファイルを読めない環境でだけ、仕様の本文をここに入れる（ファイルとの照合はされない）。" },
                             status: { type: "string", enum: SPEC_STATUS, description: "confirmed は、ユーザーがチャットで確定と明言したときだけ。rev と一緒に送る。本文か保存先が変わる呼び出しでは無視される。" },
                             rev: { type: "integer", description: "確定する版。ユーザーが読んだ版（get_board の spec.rev）を指定する。いまの版と違えば確定されない。" },

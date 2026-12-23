@@ -1,6 +1,6 @@
 {
   "name": "sudo-board",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "license": "MIT",
   "description": "sudoモデリングの壁打ち用ボード（GitHub Copilot canvas 拡張）",
   "type": "module",

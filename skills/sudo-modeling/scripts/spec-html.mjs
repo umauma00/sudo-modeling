@@ -54,22 +54,39 @@ function defaultOut(specPath) {
   return specPath.endsWith(".md") ? specPath.slice(0, -3) + ".html" : specPath + ".html";
 }
 
-// spec はリポジトリのルートの .github/specs/ の下にある。ルートは .github の親。
+// ルートで実行する。自由指定の途中に .github があっても起点を変えない。
 function findRoot(specPath) {
   const abs = path.resolve(specPath);
+  const cwd = process.cwd();
+  // ルート外から従来の仕様を絶対パスで渡した場合も扱う。
   const parts = abs.split(path.sep);
   const i = parts.lastIndexOf(".github");
-  if (i > 0) {
+  if (!inside(cwd, abs) && i > 0 && parts[i + 1] === "specs") {
     const r = parts.slice(0, i).join(path.sep);
     return !r ? path.sep : /^[A-Za-z]:$/.test(r) ? r + path.sep : r;
   }
   let dir = path.dirname(abs);
   while (true) {
-    if (existsSync(path.join(dir, ".git"))) return dir;
+    if (dir === cwd || existsSync(path.join(dir, ".git"))) return dir;
     const up = path.dirname(dir);
-    if (up === dir) return inside(process.cwd(), abs) ? process.cwd() : path.dirname(abs);
+    if (up === dir) return path.dirname(abs);
     dir = up;
   }
+}
+
+// サブフォルダから実行した場合も、入出力の許可範囲は変えずにモデルの起点だけを探す。
+function findModelRoot(root, modelRel) {
+  if (root !== process.cwd() || !modelRel || path.isAbsolute(modelRel)) return root;
+  const local = path.resolve(root, modelRel);
+  if (!inside(root, local) || existsSync(local)) return root;
+  let dir = root;
+  while (!existsSync(path.join(dir, ".git"))) {
+    const up = path.dirname(dir);
+    if (up === dir) return root;
+    if (path.basename(dir) === ".github" && existsSync(path.resolve(up, modelRel))) return up;
+    dir = up;
+  }
+  return existsSync(path.resolve(dir, modelRel)) ? dir : root;
 }
 
 function inside(root, file) {
@@ -301,7 +318,7 @@ function readModel(root, modelRel, inputs) {
     return out;
   }
   if (!realDir || !statSync(realDir).isDirectory()) {
-    WARNINGS.push(`「もとのモデル」のフォルダ（${modelRel}）がないので、図は入れていません。`);
+    WARNINGS.push(`「もとのモデル」のフォルダ（${modelRel}）がないので、図は入れていません。リポジトリのルートで実行しているか確かめてください。`);
     return out;
   }
   const take = (file) => {
@@ -720,7 +737,7 @@ ${block(assume, "pn-assume", "仮定のまま実装すること")}
 <p class="pn-note pn-foot">上の 2 つは「${open ? `<a href="#${open.anchor}">${esc(open.title)}</a>` : "未確定事項と仮定"}」の各項目の、最初の文の抜粋です。</p>`;
 }
 
-export function build(specText, { root, specRel, mermaidInline = null, inputs = new Set() } = {}) {
+export function build(specText, { root, specRel, specPath, mermaidInline = null, inputs = new Set() } = {}) {
   FIG_N = 0;
   WARNINGS.length = 0;
   EMITTED_IDS.clear();
@@ -732,6 +749,10 @@ export function build(specText, { root, specRel, mermaidInline = null, inputs = 
   }
   const head = headerFields(doc.header);
   const modelRel = head["もとのモデル"] || "";
+  if (specPath) {
+    root = findModelRoot(root, modelRel);
+    specRel = path.relative(root, specPath).split(path.sep).join("/");
+  }
   const model = readModel(root, modelRel, inputs);
   const { counts, coverage, ids } = collectTags(doc.sections);
   KNOWN_IDS = ids;
@@ -1313,7 +1334,6 @@ function main() {
   const specPath = path.resolve(opts.spec);
   if (!existsSync(specPath)) { console.error(`spec.md が見つかりません: ${opts.spec}`); process.exit(2); }
   const root = findRoot(specPath);
-  const specRel = path.relative(root, specPath).split(path.sep).join("/");
   const spec = inputFile(root, specPath);
   const inputs = new Set([spec]);
   const out = outputFile(root, path.resolve(opts.out || defaultOut(specPath)));
@@ -1348,7 +1368,7 @@ function main() {
     }
     if (!mermaidInline.trim()) throw new Error("Mermaid のファイルが空です。");
   }
-  const fresh = build(readFileSync(spec, "utf8"), { root, specRel, mermaidInline, inputs });
+  const fresh = build(readFileSync(spec, "utf8"), { root, specPath, mermaidInline, inputs });
   for (const w of WARNINGS) console.warn(`注意: ${w}`);
   if (existsSync(out)) {
     // 大小文字の異なるパスが同じ入力を指す場合も検出する。
