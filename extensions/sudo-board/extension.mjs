@@ -1772,12 +1772,18 @@ function buildPrompt(board, pending, comment, context) {
         "sudo-modeling スキルの手順で続けてください。",
         `1. 回答を決定として記録する（update_board の decisions）。確度は答え方で決める。言い切った回答は confirmed、「たぶん」「とりあえず」のような留保つきは hypothesis、「分からない」は unverified。by には、回答した人の名前が分かるときだけ名前を書き、分からなければ「ボードの回答」と書く。${pending.diagrams.length ? "「この図で合っている」とされた図は、「（図のタイトル）の図は、人が見て合っていると確かめた」という confirmed の決定にし、ref にその図の id を付ける。取り消されたときは、その決定を hypothesis に戻す。" : ""}`,
         "2. 影響する図・仮定・用語を更新し、回答済みの質問は closed: true にする。「違う」とされた仮定は、正しい内容が分かれば決定に残して remove する。分からなければ新しい質問にして、仮定は remove する。",
-        "3. 次の分かれ目（違っていたら作る範囲・データの形・業務のルールが変わるもの）だけを、図を指す選択式の質問にして、update_board の questions でボードに出す（0〜3 問。なければ出さない）。チャットにだけ書かない。新しい質問には、まだ使っていない id を付ける。選択肢に「その他」「どれでもない」は入れない（ボードに自由記述欄がある）。質問がないときは、stage.note に次に何をするかを書く。新しく描いた図には、描くために置いた仮定（暫定値を含む）を必ず ref で付ける。細部は質問にせず、暫定値の一覧にする。前の暫定値の一覧で直されなかったものは、canvas.md の「ボードから回答が届いたとき」の 5 のとおり、get_board でその仮定を確認し、必ず現在の rev と一緒に status: \"confirmed\" を送る。",
-        "1〜3 は 1 回の update_board でまとめて送る。",
-        "4. docs/model 配下のファイルも同じ内容に更新する。",
-        "チャットには、変わった点と次に見てほしい箇所だけを短く書いてください。質問の全文はチャットに繰り返さないでください。",
+        "3. 次の分かれ目（違っていたら作る範囲・データの形・業務のルールが変わるもの）だけを、図を指す選択式の質問にして、update_board の questions でボードに出す（0〜3 問。なければ出さない）。チャットにだけ書かない。新しい質問には、まだ使っていない id を付ける。選択肢に「その他」「どれでもない」は入れない（ボードに自由記述欄がある）。質問がないときは、stage.note に次に何をするかを書く。新しく描いた図には、描くために置いた仮定（暫定値を含む）を必ず ref で付ける。細部は質問にせず、暫定値の一覧にする。質問は増やさず、補足に「一覧を確認した」と添えてもらう。前の一覧の確認が明示されなければ、未判定の暫定値は hypothesis のままにする。確認が明示され、修正も留保もない項目だけ、get_board でその仮定を確認し、必ず現在の rev と一緒に status: \"confirmed\" を送る。",
+        "1〜3 は原則 1 回の update_board でまとめて送る。既存の仮定・決定を confirmed にするときは get_board で確認した現在の rev を添え、文面・ref の変更とは別に送る。",
+        "4. docs/model 配下のファイルも同じ内容に更新する。仕様がある場合は handoff.md の「仕様を更新する条件」に従う。",
+        "仕様の保存先の報告を除き、チャットには、変わった点と次に見てほしい箇所だけを短く書いてください。質問の全文はチャットに繰り返さないでください。",
     );
     return lines.join("\n");
+}
+
+const SPEC_PATH_REPORT = "チャットに spec.md と spec.html の実際の保存先を両方書く（作れなかった HTML は除く）。";
+
+function specHtmlStep(path, action) {
+    return `spec-html.md に従い、リポジトリのルートで node <スキルのフォルダ>/scripts/spec-html.mjs ${path || "<仕様のファイルの相対パス>"} を実行して、隣に spec.html を${action}する。同じコマンドに --check を付けて「最新」を確かめる。実行環境の制約で作れないときは、その旨をチャットで伝え、spec.md だけで進める。`;
 }
 
 function buildSpecRequestPrompt(board, pending, { jira, path, readiness }) {
@@ -1788,9 +1794,10 @@ function buildSpecRequestPrompt(board, pending, { jira, path, readiness }) {
     }
     steps.push(
         "仕様を生成できるかを、handoff.md の「7. 途中で出力を頼まれたとき」の基準で判定する。ボードの機械的な確認は通っているが、中身のつじつまはまだ誰も見ていない。",
-        "生成できないときは、仕様のファイルを書かない。update_board で specRequest: { result: \"unavailable\", reasons: [...] } を送る。reasons には、足りないものと、何が決まれば出せるかを、1 件 1 文で 3 件まで書く。チャットにも「仕様は生成不可」と、その理由を短く書いて、そこで止まる。",
+        "生成できないときは、仕様のファイルを書かない。update_board で specRequest: { result: \"unavailable\", reasons: [...] } を送る。reasons には、足りないものと、何が決まれば出せるかを、1 件 1 文で 5 件まで書く。チャットにも「仕様は生成不可」と、その理由を短く書いて、そこで止まる。",
         `生成できるときは、handoff.md の 1、3、4 のとおりに下書きを書き、${path} に保存する（すでにファイルがあるときは、handoff.md の 2 の 4 を守る）。未確認のものは、すべて「10. 未確定事項と仮定」に載せる。update_board で spec: { path: "${path}" } を送る（text は送らない）。stage は変えない。確定にはしない。`,
-        "チャットには、保存先と、「10. 未確定事項と仮定」の振り分け（実装の前に確かめるもの、仮定のまま渡すもの）の件数だけを短く書く。",
+        specHtmlStep(path, "生成"),
+        SPEC_PATH_REPORT + "あわせて「10. 未確定事項と仮定」の振り分け（実装の前に確かめるもの、仮定のまま渡すもの）の件数だけを短く書く。",
     );
     return [
         `sudoボード「${board.title}」（boardId: ${board.boardId}）で、ユーザーが「仕様を出す」を押しました。モデリングの途中で、いまの内容から引き渡し仕様の下書きを出す依頼です。`,
@@ -1978,10 +1985,11 @@ function buildApprovalPrompt(board, open, waiting, headerLines) {
     }
     steps.push([`${file}の冒頭にある次の行を、このとおりに書き換える。ほかの行は変えない（ボードの本文は、同じ行だけを書き換えてある）。`, ...headerLines.map((line) => `   ${line}`)].join("\n"));
     steps.push(
-        `update_board で spec: { path: "${path || "<仕様のファイルの相対パス>"}" } を送る（text は送らない）。ボードがファイルを読み直し、ユーザーが確定した本文と照合する。結果の spec.status が confirmed で spec.inSync が true なら、一致している。draft に戻ったら、ファイルが確定した本文と違う。warnings にある違いをユーザーに伝えて止まる。`,
+        `update_board で spec: { path: "${path || "<仕様のファイルの相対パス>"}" } を送る（text は送らない）。ボードがファイルを読み直し、ユーザーが確定した本文と照合する。結果の spec.status が confirmed で spec.inSync が true のときだけ先に進む。それ以外は warnings を確認し、冒頭の 2 行だけが違うときは指示どおりに直して再照合する。解消しなければユーザーに伝えて止まる。`,
+        specHtmlStep(path, "再生成"),
         "decisions.md に、仕様を確定したことを追記する（confidence: confirmed）。",
         "update_board で stage を handoff にする。",
-        "チャットに、実装エージェントへ渡す一文（仕様のファイルの場所と読み方）を書く。",
+        SPEC_PATH_REPORT + "続けて、handoff.md の 5 のとおり、spec.md だけを指す引き渡しの一文を書く。",
     );
     return [
         `sudoボード「${board.title}」（boardId: ${board.boardId}）で、ユーザーが引き渡し仕様を確定しました。`,
@@ -2215,7 +2223,7 @@ const sudoBoard = createCanvas({
     id: "sudo-board",
     displayName: "sudoボード",
     description:
-        "sudoモデリングの壁打ち用ボード。S（システム関連図）/ U（ユースケース図）/ D（ドメインモデル図）/ O（オブジェクト図）を Mermaid で表示し、AI が置いた仮定、図を指す選択式の質問、決定ログ、用語集、実装に渡す文字の仕様を並べる。ユーザーの回答と仕様の確定は、まとめてエージェントに返る。",
+        "sudoモデリングの壁打ち用ボード。S（システム関連図）/ U（ユースケース図）/ D（ドメインモデル図）/ O（オブジェクト図）を Mermaid で表示し、AI が置いた仮定、図を指す選択式の質問、決定の最新状態、用語集、実装に渡す文字の仕様を並べる。ユーザーの回答と仕様の確定は、まとめてエージェントに返る。",
     inputSchema: {
         type: "object",
         properties: {
@@ -2271,10 +2279,10 @@ const sudoBoard = createCanvas({
                             type: "object",
                             properties: {
                                 id: itemId,
-                                text: { type: "string", description: "仮定を 1 文で（例: 応募者は本システムにログインしない）。細部の暫定値は「暫定値: 」で始める。文面を変えると、付いていた判定は外れる。" },
+                                text: { type: "string", description: "仮定を 1 文で（例: 応募者は本システムにログインしない）。細部の暫定値は「暫定値: 」で始める。文面か参照先を変えると、付いていた判定は外れる。" },
                                 ref: diagramRef,
                                 rev: { type: "integer", description: "既存項目を confirmed にするときは get_board で確認した現在の rev が必要。内容の変更とは別に送る。" },
-                                status: { type: "string", enum: ASSUMPTION_STATUS, description: "通常は送らない（新規は hypothesis）。ユーザーがチャットで判定を伝えたときと、暫定値の一覧で直されなかったものを確定するときだけ指定する。ボードには「チャットで反映」と表示される。" },
+                                status: { type: "string", enum: ASSUMPTION_STATUS, description: "通常は送らない（新規は hypothesis）。ユーザーがチャットで判定を伝えたときと、ユーザーが一覧の確認を明言し、修正も留保もしなかった暫定値を確定するときだけ指定する。ボードには「チャットで反映」と表示される。" },
                                 note: { type: "string", description: "そう仮定した理由や、違った場合の影響。" },
                             },
                             required: ["id"],
@@ -2287,7 +2295,7 @@ const sudoBoard = createCanvas({
                             type: "object",
                             properties: {
                                 id: itemId,
-                                text: { type: "string", description: "質問文。図のどこについてかが分かるように書く。文面や選択肢を変えると、付いていた回答は外れる。id は使い回さず、新しい質問には新しい id を付ける（閉じた質問の id で文面を変えて送ると、開き直して表示される）。" },
+                                text: { type: "string", description: "質問文。図のどこについてかが分かるように書く。文面・選択肢・参照先を変えると、付いていた回答は外れる。id は使い回さず、新しい質問には新しい id を付ける（閉じた質問の id で文面を変えて送ると、開き直して表示される）。" },
                                 ref: diagramRef,
                                 options: { type: "array", items: { type: "string" }, description: "選択肢（2〜4 個）。「その他（自由記述）」「どれでもない」のような選択肢は入れない。ボードには選択肢の下に「その他」の自由記述欄がいつもあり、送っても外される。" },
                                 recommended: { type: "integer", description: "推奨する選択肢の番号（0 始まり）。なければ省略。" },
@@ -2300,7 +2308,7 @@ const sudoBoard = createCanvas({
                     },
                     decisions: {
                         type: "array",
-                        description: "決定ログ。confidence は confirmed（人が確認）/ hypothesis（仮置き）/ unverified（未確認）。confirmed でないものは、ボードの「未確認」に数えられる。",
+                        description: "決定の最新状態。変更履歴は decisions.md に追記する。confidence は confirmed（人が確認）/ hypothesis（仮置き）/ unverified（未確認）。confirmed でないものは、ボードの「未確認」に数えられる。",
                         items: {
                             type: "object",
                             properties: {
@@ -2329,23 +2337,23 @@ const sudoBoard = createCanvas({
                         },
                     },
                     spec: {
-                        type: "object",
+                        type: ["object", "null"],
                         description:
-                            "実装エージェントに渡す、文字だけの引き渡し仕様。ボードの「仕様」タブに出る。path だけを渡すと、ボードがそのファイルを読んで表示する（ファイルを書き換えたら、もう一度 path を送って読み直させる）。本文が変わると status は draft に戻る。null か text: \"\" で仕様を消す。",
+                            "実装エージェントに渡す、文字だけの引き渡し仕様。ボードの「仕様」タブに出る。path だけを渡すと、ボードがそのファイルを読んで表示する（ファイルを書き換えたら、もう一度 path を送って読み直させる）。本文か保存先が変わると status は draft に戻る。null か text: \"\" で仕様を消す。",
                         properties: {
                             path: { type: "string", description: "仕様のファイルの保存先。リポジトリのルートからの相対パス（例: .github/specs/ABC-123/spec.md）。" },
                             text: { type: "string", description: "通常は送らない。ボードがファイルを読めない環境でだけ、仕様の本文をここに入れる（ファイルとの照合はされない）。" },
-                            status: { type: "string", enum: SPEC_STATUS, description: "confirmed は、ユーザーがチャットで確定と明言したときだけ。rev と一緒に送る。本文が変わる呼び出しでは無視される。" },
+                            status: { type: "string", enum: SPEC_STATUS, description: "confirmed は、ユーザーがチャットで確定と明言したときだけ。rev と一緒に送る。本文か保存先が変わる呼び出しでは無視される。" },
                             rev: { type: "integer", description: "確定する版。ユーザーが読んだ版（get_board の spec.rev）を指定する。いまの版と違えば確定されない。" },
                         },
                     },
                     specRequest: {
-                        type: "object",
+                        type: ["object", "null"],
                         description:
                             "ボードの「仕様を出す」（途中での出力）への答え。仕様を生成できないと判定したときだけ、{ result: \"unavailable\", reasons } を送る。ボードの「仕様」タブに「生成不可」と理由が出る。仕様を出せたときは、これを送らず spec: { path } を送る（依頼は自動で片付く）。null で表示を消す。",
                         properties: {
                             result: { type: "string", enum: ["unavailable"] },
-                            reasons: { type: "array", items: { type: "string" }, description: "足りないものと、何が決まれば出せるか。1 件 1 文で 3 件まで。" },
+                            reasons: { type: "array", maxItems: 5, items: { type: "string" }, description: "足りないものと、何が決まれば出せるか。1 件 1 文で 5 件まで。" },
                         },
                     },
                     remove: {
