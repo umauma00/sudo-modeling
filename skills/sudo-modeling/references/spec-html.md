@@ -110,24 +110,27 @@ frontend-design スキル（anthropics/claude-plugins-official）の手順（案
 
 ## 同梱の Mermaid を更新する
 
-キットのリポジトリのルートで行う。
+キットのリポジトリのルートで行う。以下のコマンドは Bash と PowerShell で共通。
 
-1. `@mermaid-js/tiny` の更新先の版から `dist/mermaid.tiny.js` を取り出し、`extensions/sudo-board/public/vendor/mermaid.tiny.js` を差し替える。README の同梱版の記述も見直す。
-2. `skills/sudo-modeling/scripts/spec-html.mjs` の `MERMAID_CDN` を同じ版にし、`MERMAID_SRI` を次のコマンドで求めた値にする。改行は照合時と同じく LF にそろえる。CDN の配信内容でも同じ値になることを確かめる。
+1. `@mermaid-js/tiny` の更新先の版から `dist/mermaid.tiny.js` を取り出し、`extensions/sudo-board/public/vendor/mermaid.tiny.js` を差し替える。ルートの `README.md` と `extensions/sudo-board/README.md` の同梱版も書き換える。
+2. `skills/sudo-modeling/scripts/spec-html.mjs` の `MERMAID_CDN` と次のコマンド末尾の URL を更新先の版にする。同梱ファイル（改行を LF に統一）と CDN の配信内容（そのまま）の順に SHA-384 が出る。両方が一致することを確かめ、その値を `MERMAID_SRI` に入れる。
 
    ```sh
-   node -e 'const js = require("node:fs").readFileSync("extensions/sudo-board/public/vendor/mermaid.tiny.js", "utf8"); console.log("sha384-" + require("node:crypto").createHash("sha384").update(js.replace(/\r\n?/g, "\n")).digest("base64"))'
+   node -e "const sri = data => 'sha384-' + require('node:crypto').createHash('sha384').update(data).digest('base64'); console.log(sri(require('node:fs').readFileSync('extensions/sudo-board/public/vendor/mermaid.tiny.js', 'utf8').replace(/\r\n?/g, '\n'))); fetch(process.argv[1]).then(async r => { if (r.ok) console.log(sri(Buffer.from(await r.arrayBuffer()))); else throw Error(r.status) })" "https://cdn.jsdelivr.net/npm/@mermaid-js/tiny@12.4.1/dist/mermaid.tiny.js"
    ```
 
-3. 同じ版のライセンスと第三者通知を `vendor/` の `MERMAID-LICENSE` と `MERMAID-THIRD_PARTY_NOTICES` に反映する。JS 末尾の帰属表示も確認し、DOMPurify などの版、著作権者、ライセンスを上流の通知と区別して追記する。スキルだけでも配れるように、次のコマンドで通知をまとめ直す。
-4. 生成結果が変わるので `GENERATOR` の番号を上げ、作例を作り直す。`npm test` で SRI、埋め込み時の通知、作例の `--check` などを確かめる。
+3. 同じ版のライセンスと第三者通知を `vendor/` の `MERMAID-LICENSE` と `MERMAID-THIRD_PARTY_NOTICES` に反映する。JS 末尾の帰属表示も確認し、依存ライブラリの版、著作権表示、許諾文を上流の通知と区別して追記する。スキルだけでも配れるように、空行を挟んで通知をまとめ直す。
 
-```sh
-vendor=extensions/sudo-board/public/vendor
-cat "$vendor/MERMAID-LICENSE" "$vendor/MERMAID-THIRD_PARTY_NOTICES" > skills/sudo-modeling/assets/MERMAID-NOTICES
-node skills/sudo-modeling/scripts/spec-html.mjs examples/meeting-room-checkin/repo/.github/specs/NO-JIRA/room-checkin.spec.md
-npm test
-```
+   ```sh
+   node -e "const fs = require('node:fs'); const read = name => fs.readFileSync('extensions/sudo-board/public/vendor/MERMAID-' + name, 'utf8').replace(/\r\n?/g, '\n'); fs.writeFileSync('skills/sudo-modeling/assets/MERMAID-NOTICES', read('LICENSE') + '\n' + read('THIRD_PARTY_NOTICES'))"
+   ```
+
+4. 生成結果が変わるので `GENERATOR` の番号を上げ、作例を作り直す。キットの版も[ルートの README の手順](../../../README.md#直しながら使う)に従って上げる。`npm test` で版の一致、SRI、埋め込み時の通知、作例の `--check` などを確かめる。
+
+   ```sh
+   node skills/sudo-modeling/scripts/spec-html.mjs examples/meeting-room-checkin/repo/.github/specs/NO-JIRA/room-checkin.spec.md
+   npm test
+   ```
 
 ### v13 への移行方針
 

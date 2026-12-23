@@ -14,7 +14,7 @@ import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const GENERATOR = "sudo-modeling spec-html 5";
+const GENERATOR = "sudo-modeling spec-html 6";
 const MERMAID_CDN = "https://cdn.jsdelivr.net/npm/@mermaid-js/tiny@12.4.1/dist/mermaid.tiny.js";
 const MERMAID_SRI = "sha384-x9RSAz8mJeMvH9PLlc62l/dxoYhNFVxs+Mpv1tFWF6M0TfP4Os3TMf6OsdbUXe0x";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -785,10 +785,12 @@ export function build(specText, { root, specRel, mermaidInline = null, inputs = 
   // リポジトリ内で指定した別の版に、同梱版の通知を付けない。
   if (source && mermaidSri(source) === MERMAID_SRI) {
     const skill = path.resolve(HERE, "..");
-    const file = inputFile(skill, path.join(skill, "assets/MERMAID-NOTICES"));
+    const asset = path.join(skill, "assets/MERMAID-NOTICES");
+    if (!existsSync(asset)) throw new Error(`Mermaid の通知が見つかりません。スキルの assets/MERMAID-NOTICES もコピーしてください: ${asset}`);
+    const file = inputFile(skill, asset);
     inputs.add(file);
     const text = readFileSync(file, "utf8").replace(/\r\n?/g, "\n");
-    notices = `\n  <details><summary>Mermaid のライセンスと第三者通知</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(text)}</pre></details>`;
+    notices = `\n  <details class="mermaid-notices"><summary>Mermaid のライセンスと第三者通知</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(text)}</pre></details>`;
   }
   const embedded = source?.replace(/<\/script/gi, "<\\/script");
   const mermaidTag = "<!--sudo:mermaid-->" + (embedded
@@ -1157,7 +1159,7 @@ html.no-mermaid .no-mermaid-note { display: block; }
 
 @media print {
   body { min-width: 0; font-size: 10.5pt; }
-  .topbar, .nav, .panel, .skip { display: none; }
+  .topbar, .nav, .panel, .skip, .mermaid-notices { display: none; }
   .app { display: block; }
   main { padding: 0; }
   details.more, .sec-readme details { display: block; }
@@ -1197,9 +1199,9 @@ const CLIENT_JS = String.raw`
   window.addEventListener("scroll", function () { if (!ticking) { ticking = true; requestAnimationFrame(mark); } }, { passive: true });
   window.addEventListener("hashchange", mark);
   mark();
-  // 印刷するときは、閉じている部分も開いて出す
+  // 印刷するときは、通知を除いて閉じている部分も開いて出す
   window.addEventListener("beforeprint", function () {
-    document.querySelectorAll("details").forEach(function (d) { if (!d.open) { d.dataset.printOpened = "1"; d.open = true; } });
+    document.querySelectorAll("details:not(.mermaid-notices)").forEach(function (d) { if (!d.open) { d.dataset.printOpened = "1"; d.open = true; } });
   });
   window.addEventListener("afterprint", function () {
     document.querySelectorAll("details[data-print-opened]").forEach(function (d) { d.open = false; delete d.dataset.printOpened; });

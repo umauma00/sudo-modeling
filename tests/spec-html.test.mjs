@@ -440,20 +440,47 @@ test("9章の図は両側がそろう分だけ比較し、複数なら各タイ�
   assert.doesNotMatch(h, /旧丙/);
 });
 
-test("同梱 Mermaid の改行を LF にそろえた SHA-384 が CDN の SRI と一致する", () => {
+test("同梱 Mermaid の版と SHA-384 が CDN の URL と SRI に一致する", () => {
   const js = readFileSync(path.join(VENDOR, "mermaid.tiny.js"), "utf8").replace(/\r\n?/g, "\n");
+  const version = js.match(/version:"(\d+\.\d+\.\d+)-tiny"/)[1];
   const sri = "sha384-" + createHash("sha384").update(js).digest("base64");
-  assert.equal(html.match(/<script src="[^"]+" integrity="([^"]+)"/)[1], sri);
+  const [, url, integrity] = html.match(/<script src="([^"]+)" integrity="([^"]+)"/);
+  assert.equal(url, "https://cdn.jsdelivr.net/npm/@mermaid-js/tiny@" + version + "/dist/mermaid.tiny.js");
+  assert.equal(integrity, sri);
+  assert.ok(readFileSync(NOTICES, "utf8").includes("@mermaid-js/tiny " + version + ")"));
+});
+
+test("同梱 JS 末尾の帰属表示にある名前と版が通知の見出しにそろう", () => {
+  const js = readFileSync(path.join(VENDOR, "mermaid.tiny.js"), "utf8");
+  const footer = js.match(/\/\*! Bundled license information:([\s\S]*?)\*\//)[1];
+  const notices = readFileSync(NOTICES, "utf8").replace(/\r\n?/g, "\n");
+  const headings = [...notices.matchAll(/^(.+)\n-+$/gm)].map((m) => m[1]);
+  // コメントが増えたら、通知と読み取り方を見直す。
+  assert.deepEqual(footer.match(/^\S+:/gm), ["dompurify/dist/purify.es.mjs:", "lodash-es/lodash.js:"]);
+  const entries = footer.match(/\(\*[\s\S]*?\*\)/g);
+  assert.equal(entries.length, 3);
+  const [purify, runtime, lodash] = entries;
+  const names = [
+    purify.match(/@license (\S+ \d+\.\d+\.\d+) \|/)[1],
+    runtime.match(/\(\*! (\S+) -- Copyright/)[1],
+    lodash.match(/@license\s+\* ([^<]+) </)[1] + " " + lodash.match(/lodash#(\S+)/)[1],
+    lodash.match(/Based on (\S+ \S+) </)[1],
+  ];
+  for (const name of [...names, "js-yaml", "dayjs"]) assert.ok(headings.includes(name), name);
 });
 
 test("同梱版を埋め込むときだけ Mermaid 本体と第三者の通知を全文載せる", (t) => {
   const { run, out } = fixture(t);
   const notices = ["MERMAID-LICENSE", "MERMAID-THIRD_PARTY_NOTICES"]
-    .map((name) => readFileSync(path.join(VENDOR, name), "utf8").replace(/\r\n?/g, "\n")).join("");
+    .map((name) => readFileSync(path.join(VENDOR, name), "utf8").replace(/\r\n?/g, "\n")).join("\n");
+  assert.ok(readFileSync(NOTICES, "utf8").replace(/\r\n?/g, "\n") === notices);
   assert.match(notices, /Knut Sveidqvist[\s\S]*kepano[\s\S]*DOMPurify[\s\S]*Cure53[\s\S]*END OF TERMS AND CONDITIONS/);
   assert.doesNotMatch(html, /Knut Sveidqvist/);
   assert.equal(run("--inline-mermaid").status, 0);
   const embedded = readFileSync(out, "utf8");
+  assert.match(embedded, /<details class="mermaid-notices"><summary>Mermaid/);
+  assert.match(embedded, /@media print\s*\{[^@]*\.mermaid-notices \{ display: none; \}/);
+  assert.match(embedded, /"beforeprint", function \(\) \{\s*document\.querySelectorAll\("details:not\(\.mermaid-notices\)"\)/);
   const escaped = notices.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   assert.ok(embedded.includes(escaped));
   writeFileSync(out, embedded.replace("Knut Sveidqvist", "変更"));
@@ -465,7 +492,6 @@ test("スキル単体での埋め込み検証と外部 Mermaid の SHA-384 照�
   t.after(() => rmSync(install, { recursive: true, force: true }));
   const script = path.join(install, "skills/sudo-modeling/scripts/spec-html.mjs");
   cpSync(SCRIPT, script);
-  cpSync(NOTICES, path.join(install, "skills/sudo-modeling/assets/MERMAID-NOTICES"));
   const { tmp, out, run } = fixture(t, script);
   const file = path.join(tmp, "mermaid.tiny.js");
   const opt = "--inline-mermaid=" + file;
@@ -478,6 +504,11 @@ test("スキル単体での埋め込み検証と外部 Mermaid の SHA-384 照�
   const vendor = path.join(ROOT, "extensions/sudo-board/public/vendor/mermaid.tiny.js");
   const lf = readFileSync(vendor, "utf8").replace(/\r\n/g, "\n");
   writeFileSync(file, lf);
+  const missing = run(opt);
+  assert.equal(missing.status, 2);
+  assert.match(missing.stderr, /通知が見つかりません.*MERMAID-NOTICES/);
+  assert.doesNotMatch(missing.stderr, /ENOENT/);
+  cpSync(NOTICES, path.join(install, "skills/sudo-modeling/assets/MERMAID-NOTICES"));
   assert.equal(run(opt).status, 0);
   assert.equal(run("--check", opt).status, 0);
   const original = readFileSync(out, "utf8");

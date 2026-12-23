@@ -1,5 +1,6 @@
 {
   "name": "sudo-modeling",
+  "license": "MIT",
   "description": "実装の前に、要望と仕様を sudoモデリング（S システム関連図 / U ユースケース図 / D ドメインモデル図 / O オブジェクト図）で整理するスキルと、図・仮定・質問で壁打ちする canvas「sudoボード」。まとまったら、実装するエージェントに渡す文字だけの仕様を .github/specs/<JIRA ID>/spec.md に出力する。",
   "version": "0.7.0",
   "author": { "name": "umauma00", "url": "https://github.com/umauma00" },

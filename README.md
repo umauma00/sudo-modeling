@@ -27,6 +27,8 @@
 
 レビュー用 HTML（`spec.html`）を作るスクリプトには Node 18 以上、このリポジトリのテスト実行には Node 20.6 以上が必要です（sudoボード拡張そのものの実行時に必要な Node の版は未確認です）。
 
+フォルダをコピーして使う場合は、キットのルートにある [LICENSE](LICENSE) もコピー先の各フォルダ（`sudo-modeling/`、`sudo-board/`）に入れてください。
+
 ### プラグインとして入れる
 
 このリポジトリは、プラグイン（`plugin.json`）であり、プラグインのマーケットプレース（`.github/plugin/marketplace.json`）でもあります。
@@ -215,4 +217,4 @@ HTML は、スキルに同梱のスクリプト（`skills/sudo-modeling/scripts/
   - [AI時代に改めて考える、ドメイン駆動設計](https://speakerdeck.com/littlehands/aishi-dai-nigai-metekao-eru-domeinqu-dong-she-ji-moderinguga-aihenogong-tong-yan-yu-ninaru)
   - [DDD×仕様駆動で回す高品質開発のプロセス設計](https://speakerdeck.com/littlehands/dddxshi-yang-qu-dong-dehui-sugao-pin-zhi-kai-fa-nopurosesushe-ji)
 - canvas 拡張の仕組み: [Working with canvas extensions in the GitHub Copilot app](https://docs.github.com/en/copilot/how-tos/github-copilot-app/working-with-canvas-extensions)
-- 図の描画: [Mermaid](https://mermaid.js.org/)（[MIT](extensions/sudo-board/public/vendor/MERMAID-LICENSE)）。[Pele と DOMPurify の通知](extensions/sudo-board/public/vendor/MERMAID-THIRD_PARTY_NOTICES)も同梱しています。[同梱の Mermaid を更新する手順](skills/sudo-modeling/references/spec-html.md#同梱の-mermaid-を更新する)
+- 図の描画: [Mermaid](https://mermaid.js.org/)（[MIT](extensions/sudo-board/public/vendor/MERMAID-LICENSE)）。[Pele、DOMPurify、regenerator-runtime、Lodash（Underscore.js を含む）、js-yaml、dayjs の通知](extensions/sudo-board/public/vendor/MERMAID-THIRD_PARTY_NOTICES)も同梱しています。[同梱の Mermaid を更新する手順](skills/sudo-modeling/references/spec-html.md#同梱の-mermaid-を更新する)
