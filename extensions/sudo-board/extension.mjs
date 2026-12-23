@@ -1783,7 +1783,7 @@ function buildPrompt(board, pending, comment, context) {
 const SPEC_PATH_REPORT = "チャットに spec.md と spec.html の実際の保存先を両方書く（作れなかった HTML は除く）。";
 
 function specHtmlStep(path, action) {
-    return `spec-html.md に従い、リポジトリのルートで node <スキルのフォルダ>/scripts/spec-html.mjs ${path || "<仕様のファイルの相対パス>"} を実行して、隣に spec.html を${action}する。同じコマンドに --check を付けて「最新」を確かめる。実行環境の制約で作れないときは、その旨をチャットで伝え、spec.md だけで進める。`;
+    return `spec-html.md に従い、リポジトリのルートで node <スキルのフォルダ>/scripts/spec-html.mjs ${path || "<仕様のファイルの相対パス>"} を実行して、隣に spec.html を${action}する。前に --inline-mermaid で作ったときは、生成にも検査にも同じ指定を付ける。同じコマンドに --check を付けて「最新」を確かめる。実行環境の制約で作れないときは、その旨をチャットで伝え、spec.md だけで進める。`;
 }
 
 function buildSpecRequestPrompt(board, pending, { jira, path, readiness }) {
@@ -1985,7 +1985,7 @@ function buildApprovalPrompt(board, open, waiting, headerLines) {
     }
     steps.push([`${file}の冒頭にある次の行を、このとおりに書き換える。ほかの行は変えない（ボードの本文は、同じ行だけを書き換えてある）。`, ...headerLines.map((line) => `   ${line}`)].join("\n"));
     steps.push(
-        `update_board で spec: { path: "${path || "<仕様のファイルの相対パス>"}" } を送る（text は送らない）。ボードがファイルを読み直し、ユーザーが確定した本文と照合する。結果の spec.status が confirmed で spec.inSync が true のときだけ先に進む。それ以外は warnings を確認し、冒頭の 2 行だけが違うときは指示どおりに直して再照合する。解消しなければユーザーに伝えて止まる。`,
+        `update_board で spec: { path: "${path || "<仕様のファイルの相対パス>"}" } を送る（text は送らない）。ボードがファイルを読み直し、ユーザーが確定した本文と照合する。結果の spec.status が confirmed でなければユーザーに伝えて止まる。spec.inSync が true なら先に進む。ただし、source: "text" でボードがファイルを読めないときだけは、ボードでは照合できないことをユーザーに伝え、ファイルの冒頭の 2 行と残りの本文を自分で get_board の spec.text と見比べ、すべて一致すれば進む。それ以外は warnings を確認し、冒頭の 2 行だけが違うときは指示どおりに直して再照合する。解消しなければユーザーに伝えて止まる。`,
         specHtmlStep(path, "再生成"),
         "decisions.md に、仕様を確定したことを追記する（confidence: confirmed）。",
         "update_board で stage を handoff にする。",
@@ -2258,7 +2258,7 @@ const sudoBoard = createCanvas({
                     },
                     diagrams: {
                         type: "array",
-                        description: "追加・更新する図。S/U/D は通常 1 枚ずつ、O はシナリオごとに 1 枚。案を比べたいときは同じ kind で 2 枚出す。新しく描いた図には、描くために置いた仮定を assumptions で ref を付けて一緒に送る（図だけを出さない）。",
+                        description: "追加・更新する図。新規の図には id、kind、mermaid が必要。既存の図は id と変更する項目だけを送る。S/U/D は通常 1 枚ずつ、O はシナリオごとに 1 枚。案を比べたいときは同じ kind で 2 枚出す。新しく描いた図には、描くために置いた仮定を assumptions で ref を付けて一緒に送る（図だけを出さない）。",
                         items: {
                             type: "object",
                             properties: {
@@ -2269,7 +2269,7 @@ const sudoBoard = createCanvas({
                                 asIs: { type: "boolean", description: "既存のコードや文書から読み取った現状（as-is）の図なら true。ボードに「現状」と表示される。" },
                                 mermaid: { type: "string", description: "Mermaid のソース。S/U は flowchart、O/D は classDiagram を推奨。パネルは幅が狭いので、縦に伸ばして描く。" },
                             },
-                            required: ["id", "kind", "mermaid"],
+                            required: ["id"],
                         },
                     },
                     assumptions: {

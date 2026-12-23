@@ -59,10 +59,10 @@ canvas `sudo-board` を、次の入力で開く。
 |---|---|
 | `title` | ボードの表示名 |
 | `stage` | `{ current, note }`。`current` は `S` / `U` / `O` / `D` / `review`（まとめ）/ `handoff`（引き渡し）。`note` は現在地を一言で（例: オブジェクト図の具体例で D を揺さぶり中）。ボードは `current` のタブを自動で開く。`current` は作業の順（O が D より先）で、タブは名前の順（S・U・D・O）に並ぶ |
-| `diagrams[]` | `{ id, kind, title, caption, mermaid, asIs }`。`kind` は `S` / `U` / `O` / `D`。`caption` には図の読み方か、この図で確かめたいことを書く。既存のコードから読んだ現状の図には `asIs: true` を付ける（ボードに「現状」と表示され、これからの案より先に並ぶ） |
+| `diagrams[]` | `{ id, kind, title, caption, mermaid, asIs }`。新規の図には `id`、`kind`、`mermaid` が必要。既存の図は `id` と変更する項目だけを送る。`kind` は `S` / `U` / `O` / `D`。`caption` には図の読み方か、この図で確かめたいことを書く。既存のコードから読んだ現状の図には `asIs: true` を付ける（ボードに「現状」と表示され、これからの案より先に並ぶ） |
 | `assumptions[]` | `{ id, text, ref, note, status, rev }`。`ref` は対象の図の `id`。`note` は違った場合の影響。`status` は通常送らない（新規は `hypothesis` になる）。人がチャットで判定を伝えたときと、人が一覧の確認を明言し、修正も留保もしなかった暫定値を確定するときだけ送る（ボードには「チャットで反映」と出る）。暫定値は `text` を「暫定値: 」で始める（`dialogue.md` の「暫定値の一覧」）。人がボードで付けた、まだ送られていない判定と違う `status` は受け付けられず、`warnings` にその判定が出る。**`text` か `ref` を変えると、付いていた判定は外れて仮説に戻る**（人にもボードでそう表示される） |
 | `questions[]` | `{ id, text, ref, options[], recommended, why, allowOther, closed }`。`recommended` は推奨する選択肢の番号（0 始まり）。`why` は推奨の理由か、この質問で何が決まるか。選択肢の下には「その他」の自由記述欄がいつも出る（`allowOther: false` のときだけ出ない）。だから `options` に「その他（自由記述）」「どれでもない」のような選択肢は入れない。入れても、ボードが外して `warnings` で知らせる。**`text`、`options`、`ref` を変えると、付いていた回答は外れる**。`closed` や `allowOther` の切り替えでも版が変わる。古い版や閉じた質問への回答は受け付けない。まだ送られていない回答がある質問に `closed: true` を送ると、1 回目は閉じずに、その回答が `warnings` に出る。回答を反映してから、もう一度送る |
-| `decisions[]` | `{ id, text, confidence, by, ref, rev }`。`confidence` は `confirmed` / `hypothesis` / `unverified`。`by` は誰が決めた・確かめたか（分からなければ推測せず「ボードの回答」）。`confirmed` でない決定は、ボードの「未確認」に数えられる。`text` か `ref` を変えると、確認済みの決定は仮置きに戻り、`by` も外れる。仮置きの決定が確かめられたら、同じ `id` で `confidence` を上げるか、置き換えた古い決定を `remove` する |
+| `decisions[]` | `{ id, text, confidence, by, ref, rev }`。`confidence` は `confirmed` / `hypothesis` / `unverified`。`by` は誰が決めた・確かめたか（分からなければ推測せず「ボードの回答」）。`confirmed` でない決定は、ボードの「未確認」に数えられる。`text` か `ref` を変えると、`confirmed` の決定と `by` が付いた決定（`unverified` も含む）は `hypothesis` に戻り、`by` も外れる。仮置きの決定が確かめられたら、同じ `id` で `confidence` を上げるか、置き換えた古い決定を `remove` する |
 | `glossary[]` | `{ term, en, definition, status }`。`status` は `agreed` / `candidate`。**渡すと用語集全体を置き換える**ので、毎回すべての用語を送る |
 | `spec` | `{ path, status, rev, text }`。実装に渡す文字だけの仕様。`path` は仕様のファイルの場所（例: `.github/specs/ABC-123/spec.md`）で、ボードはそのファイルを読んで表示する。チャットでの確定には `status` と `rev` を使い、差し戻しには `status: "draft"` を使う。`text` は通常送らない。使い方は下の「引き渡し仕様をボードに出す」 |
 | `specRequest` | `{ result: "unavailable", reasons[] }`。ボードの「仕様を出す」（途中での出力）に、生成不可と答えるときだけ送る。ボードの「仕様」タブに「生成不可」と理由（5 件まで）が出る。出せたときは送らず、`spec: { path }` を送れば依頼は片付く。`null` で表示を消す。使い方は `handoff.md` の「7. 途中で出力を頼まれたとき」 |
@@ -143,11 +143,11 @@ sudoボード「備品貸出管理」（boardId: equipment-lending）で、ユ�
 - 保存先を決めるための JIRA ID は、ボードの質問として聞ける（選択肢に `NO-JIRA（チケットなし）` を入れ、ID は自由記述で答えてもらう）。
 - 人は「仕様」タブで本文を読み、`R3` のような ID の付いた行をクリックしてコメントを書き、「回答を送る」で指摘を返せる。全文をコピーするボタンもある。
 - **本文か保存先が変わる呼び出しでは、確定にできない。** `status: "confirmed"` を一緒に送っても無視される。新しい本文は、人が読むまで下書きである。
-- 人がチャットで確定と明言したときは、`spec: { status: "confirmed", rev: <人が読んだ rev> }` を送る。続きは `handoff.md` の「5. 確定する」にある。**人が確定と明言していないのに送らない。**
+- 人がチャットで確定と明言したときは、`spec: { status: "confirmed", rev: <人が読んだ rev> }` を送る。ボードがファイルを読めず `source: "text"` のときは、同じ呼び出しに保存済みの本文を `spec.text` として添える。続きは `handoff.md` の「5. 確定する」にある。**人が確定と明言していないのに送らない。**
 - 仕様を取り下げるときは、`spec: null` を送る。
 - 人は、モデリングの途中でも、ボードの「仕様を出す」で仕様の下書きを頼める。ボードは JIRA ID を入力してもらい、図や確認の数が足りなければ、その場で「生成不可」と表示する。足りていれば、依頼（JIRA ID、保存先、まだ送っていなかった回答）がチャットに届く。届いたら `handoff.md` の「7. 途中で出力を頼まれたとき」の手順で進め、下書きを出すか、`specRequest: { result: "unavailable", reasons }` で生成不可を返す。ボードを読んだ（`get_board` か `update_board` を呼んだ）のに、どちらも返さずにターンを終えると、ボードは依頼を取り下げ、人はもう一度押せるようになる（まったく読まれないまま 10 分たったときも同じ）。読めないパスを `spec` で送っても、依頼への答えにはならない。
 
-人が「この仕様で確定する」を押すと、ボードは表示中の版を確かめ、ファイルから読んだ仕様なら読み直す。古い版、空の本文、冒頭（最初の `##` より前）の「状態」「承認」が各 1 行そろわない仕様は確定できない。表示していた本文と違っていれば、確定を受け付けず、いまのファイルの内容を表示し直す。同じなら、`status` を `confirmed` にし、本文の冒頭にある「状態」と「承認」の 2 行を書き換えて、次の内容をチャットに届ける。未送信の回答やコメントが残っているあいだは、確定できない。
+人が「この仕様で確定する」を押すと、ボードは表示中の版を確かめ、保存先があればファイルの再読込を試みる。`source: "text"` でファイルが見つからない場合は表示中の本文を使い、それ以外の読込エラーでは確定しない。古い版、空の本文、冒頭（最初の `##` より前）の「状態」「承認」が各 1 行そろわない仕様は確定できない。表示していた本文と違っていれば、確定を受け付けず、いまのファイルの内容を表示し直す。同じなら、`status` を `confirmed` にし、本文の冒頭にある「状態」と「承認」の 2 行を書き換えて、次の内容をチャットに届ける。未送信の回答やコメントが残っているあいだは、確定できない。
 
 ```
 sudoボード「備品貸出管理」（boardId: equipment-lending）で、ユーザーが引き渡し仕様を確定しました。
@@ -159,8 +159,8 @@ sudo-modeling スキルの「引き渡し」の手順で仕上げてください
 4. 仕様のファイル（.github/specs/ABC-123/spec.md）の冒頭にある次の行を、このとおりに書き換える。ほかの行は変えない（ボードの本文は、同じ行だけを書き換えてある）。
    - 状態: 確定
    - 承認: sudoボードで確定（2026-11-30）
-5. update_board で spec: { path: ".github/specs/ABC-123/spec.md" } を送る（text は送らない）。ボードがファイルを読み直し、ユーザーが確定した本文と照合する。結果の spec.status が confirmed で spec.inSync が true のときだけ先に進む。それ以外は warnings を確認し、冒頭の 2 行だけが違うときは指示どおりに直して再照合する。解消しなければユーザーに伝えて止まる。
-6. spec-html.md に従い、リポジトリのルートで node <スキルのフォルダ>/scripts/spec-html.mjs .github/specs/ABC-123/spec.md を実行して、隣に spec.html を再生成する。同じコマンドに --check を付けて「最新」を確かめる。実行環境の制約で作れないときは、その旨をチャットで伝え、spec.md だけで進める。
+5. update_board で spec: { path: ".github/specs/ABC-123/spec.md" } を送る（text は送らない）。ボードがファイルを読み直し、ユーザーが確定した本文と照合する。結果の spec.status が confirmed でなければユーザーに伝えて止まる。spec.inSync が true なら先に進む。ただし、source: "text" でボードがファイルを読めないときだけは、ボードでは照合できないことをユーザーに伝え、ファイルの冒頭の 2 行と残りの本文を自分で get_board の spec.text と見比べ、すべて一致すれば進む。それ以外は warnings を確認し、冒頭の 2 行だけが違うときは指示どおりに直して再照合する。解消しなければユーザーに伝えて止まる。
+6. spec-html.md に従い、リポジトリのルートで node <スキルのフォルダ>/scripts/spec-html.mjs .github/specs/ABC-123/spec.md を実行して、隣に spec.html を再生成する。前に --inline-mermaid で作ったときは、生成にも検査にも同じ指定を付ける。同じコマンドに --check を付けて「最新」を確かめる。実行環境の制約で作れないときは、その旨をチャットで伝え、spec.md だけで進める。
 7. decisions.md に、仕様を確定したことを追記する（confidence: confirmed）。
 8. update_board で stage を handoff にする。
 9. チャットに spec.md と spec.html の実際の保存先を両方書く（作れなかった HTML は除く）。続けて、handoff.md の 5 のとおり、spec.md だけを指す引き渡しの一文を書く。
