@@ -104,6 +104,22 @@ test("モデルの図を持ってくる", () => {
   assert.ok(html.includes(`integrity="sha384-`));
 });
 
+test("docs と自由指定でも、ルートからモデルを読み、仕様の隣に HTML を作る", (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), "spec-layout-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const base of ["docs", "plans/.github/team"]) {
+    const model = base + "/model/room-checkin";
+    const spec = base + "/specs/ABC-123/spec.md";
+    cpSync(path.join(EX, ".github/specs/NO-JIRA/model/room-checkin"), path.join(root, model), { recursive: true });
+    mkdirSync(path.dirname(path.join(root, spec)), { recursive: true });
+    writeFileSync(path.join(root, spec), specText.replace(".github/specs/NO-JIRA/model/room-checkin", model).replace("JIRA: NO-JIRA", "JIRA: ABC-123"));
+    for (const args of [[], ["--check"]]) execFileSync(process.execPath, [SCRIPT, spec, ...args], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
+    const result = readFileSync(path.join(root, spec.replace(".md", ".html")), "utf8");
+    assert.ok(result.includes(`name="sudo-spec-source" content="${spec}"`));
+    assert.match(result, /stateDiagram-v2/);
+  }
+});
+
 test("--check は spec.md かモデルが変わると古いと言う", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "spec-html-"));
   cpSync(EX, dir, { recursive: true });
@@ -112,7 +128,7 @@ test("--check は spec.md かモデルが変わると古いと言う", () => {
   assert.equal(run("--check"), existsSync(spec.replace(/\.md$/, ".html")) ? 0 : 1);
   assert.equal(run(), 0);
   assert.equal(run("--check"), 0);
-  appendFileSync(path.join(dir, "docs/model/room-checkin/model.md"), "\n");
+  appendFileSync(path.join(dir, ".github/specs/NO-JIRA/model/room-checkin/model.md"), "\n");
   assert.equal(run("--check"), 1);
   assert.equal(run(), 0);
   appendFileSync(spec, "\n");

@@ -55,8 +55,8 @@
 
 | 仕様 | テストケース |
 |---|---|
-| `.github/specs/<JIRA ID>/spec.md` | `.github/specs/<JIRA ID>/testcases.md` |
-| `.github/specs/NO-JIRA/<名前>.spec.md` | `.github/specs/NO-JIRA/<名前>.testcases.md` |
+| `<仕様のフォルダ>/spec.md` | `<仕様のフォルダ>/testcases.md` |
+| `<仕様のフォルダ>/<名前>.spec.md` | `<仕様のフォルダ>/<名前>.testcases.md` |
 
 - 冒頭に、もとの仕様の保存先と版、作った日、件数、範囲（1 の目安を超えたなら、その理由）を書く。
 - テストケースごとに `## TC1 …` の見出しを立て、目的と前提を書き、ステップの表を置く。

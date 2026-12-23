@@ -4,7 +4,7 @@
 - 版: 1（2026-12-17）
 - 承認: チャットで確定（2026-12-17）
 - JIRA: NO-JIRA
-- もとのモデル: docs/model/room-checkin/
+- もとのモデル: .github/specs/NO-JIRA/model/room-checkin/
 
 ## 0. この仕様の読み方
 

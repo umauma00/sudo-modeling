@@ -842,10 +842,6 @@ import { pendingInputs, toggleState } from "./inputs.js";
 
   // ---------- A spec part way through ("仕様を出す") ----------
 
-  function jiraFromPath(path) {
-    return /^\.github\/specs\/([^/]+)\//.exec(path || "")?.[1] || "";
-  }
-
   function clock(iso) {
     const date = new Date(iso);
     return Number.isNaN(date.getTime()) ? "" : date.toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
@@ -854,11 +850,6 @@ import { pendingInputs, toggleState } from "./inputs.js";
   async function requestSpec() {
     if (requestingSpec || !board) return;
     const jira = (jiraValue ?? "").trim();
-    if (!jira) {
-      showLocal("JIRA ID を入れてください。チケットがなければ NO-JIRA と入れてください。", "error");
-      document.getElementById("spec-jira")?.focus();
-      return;
-    }
     requestingSpec = true;
     renderMain();
     if (!(await inputs.flushPendingInputs())) {
@@ -877,7 +868,7 @@ import { pendingInputs, toggleState } from "./inputs.js";
   function specRequestBlock(spec) {
     if (spec?.status === "confirmed") return null;
     const request = board.specRequest;
-    if (jiraValue === null) jiraValue = jiraFromPath(spec?.path) || request?.jira || "";
+    if (jiraValue === null) jiraValue = request?.jira || "";
     const waitingForAgent = request?.state === "requested";
     const unsent = unsentCount();
     const input = h("input", {
@@ -912,7 +903,7 @@ import { pendingInputs, toggleState } from "./inputs.js";
           )
         : null,
       waitingForAgent
-        ? h("p", { class: "sb-item-note", dataset: { tone: "action" }, text: `仕様の出力を依頼しました（保存先 ${request.path}）。エージェントが、出せるかを判定しています。` })
+        ? h("p", { class: "sb-item-note", dataset: { tone: "action" }, text: "仕様の出力を依頼しました。エージェントが、出せるかを判定しています。" })
         : h("p", {
             class: "sb-item-note",
             text: spec
@@ -922,7 +913,7 @@ import { pendingInputs, toggleState } from "./inputs.js";
       h(
         "div",
         { class: "sb-item-row" },
-        h("label", { class: "sb-tag", for: "spec-jira", text: "JIRA ID" }),
+        h("label", { class: "sb-tag", for: "spec-jira", text: "JIRA ID（確認済みなら空欄）" }),
         input,
         h("button", {
           class: spec ? "sb-choice" : "sb-primary",

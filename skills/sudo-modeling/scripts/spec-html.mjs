@@ -54,20 +54,22 @@ function defaultOut(specPath) {
   return specPath.endsWith(".md") ? specPath.slice(0, -3) + ".html" : specPath + ".html";
 }
 
-// spec はリポジトリのルートの .github/specs/ の下にある。ルートは .github の親。
+// ルートで実行する。自由指定の途中に .github があっても起点を変えない。
 function findRoot(specPath) {
   const abs = path.resolve(specPath);
+  const cwd = process.cwd();
+  // ルート外から従来の仕様を絶対パスで渡した場合も扱う。
   const parts = abs.split(path.sep);
   const i = parts.lastIndexOf(".github");
-  if (i > 0) {
+  if (!inside(cwd, abs) && i > 0 && parts[i + 1] === "specs") {
     const r = parts.slice(0, i).join(path.sep);
     return !r ? path.sep : /^[A-Za-z]:$/.test(r) ? r + path.sep : r;
   }
   let dir = path.dirname(abs);
   while (true) {
-    if (existsSync(path.join(dir, ".git"))) return dir;
+    if (dir === cwd || existsSync(path.join(dir, ".git"))) return dir;
     const up = path.dirname(dir);
-    if (up === dir) return inside(process.cwd(), abs) ? process.cwd() : path.dirname(abs);
+    if (up === dir) return path.dirname(abs);
     dir = up;
   }
 }
