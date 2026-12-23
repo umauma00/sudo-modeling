@@ -153,6 +153,11 @@ test("declares the canvas and its three actions", () => {
         assert.equal(a.inputSchema.type, "object");
         assert.ok(a.description.length > 10);
     }
+    const { diagrams, spec, specRequest } = canvas.actions.find((a) => a.name === "update_board").inputSchema.properties;
+    assert.deepEqual(diagrams.items.required, ["id"]);
+    assert.deepEqual(spec.type, ["object", "null"]);
+    assert.deepEqual(specRequest.type, ["object", "null"]);
+    assert.equal(specRequest.properties.reasons.maxItems, 5);
 });
 
 test("open returns a loopback URL with a sanitized, lower-case board id and a token", async () => {
@@ -266,6 +271,21 @@ test("a drawing made again under the same id is never mistaken for the one it re
     const twice = await board.update({ diagrams: [{ id: "T", kind: "U", mermaid: "flowchart LR\n  a --- b" }, { id: "T", kind: "U", mermaid: "flowchart LR\n  a --- c" }] });
     assert.equal(twice.ok, true);
     assert.equal((await board.get()).diagrams.filter((d) => d.id === "T").length, 1);
+});
+
+test("new diagrams need kind and mermaid, but a caption update needs neither", async () => {
+    const board = await openBoard("diagram-patch");
+    const mermaid = "flowchart TB\n  a --> b";
+    const { warnings } = await board.update({ diagrams: [{ id: "A", mermaid }, { id: "B", kind: "S" }] });
+    assert.ok(warnings.some((w) => w.includes('図 "A" の kind')));
+    assert.ok(warnings.some((w) => w.includes('図 "B" に mermaid')));
+    assert.deepEqual((await board.get()).diagrams, []);
+
+    await board.update({ diagrams: [{ id: "A", kind: "S", mermaid }] });
+    const result = await board.update({ diagrams: [{ id: "A", caption: "補足" }] });
+    assert.deepEqual(result.warnings, []);
+    const [diagram] = (await board.get()).diagrams;
+    assert.deepEqual([diagram.kind, diagram.mermaid, diagram.caption], ["S", mermaid, "補足"]);
 });
 
 test("a diagram can be marked as the current state (as-is)", async () => {
@@ -519,6 +539,8 @@ test("submit sends one prompt with answers, verdicts and the comment", async () 
     // Nor to ask a fixed number of questions: only the forks, details as provisional values.
     assert.ok(prompt.includes("（0〜3 問。なければ出さない）"));
     assert.ok(prompt.includes("細部は質問にせず、暫定値の一覧にする。"));
+    assert.ok(prompt.includes("一覧を確認した"));
+    assert.ok(prompt.includes("確認が明示されなければ、未判定の暫定値は hypothesis のまま"));
     assert.match(prompt, /get_board でその仮定を確認し、必ず現在の rev と一緒に status: "confirmed"/);
     assert.ok(!prompt.includes("2〜3 問"));
     assert.ok(!prompt.includes("この図で合っている"), "no word on checked drawings when none was checked");
@@ -1433,6 +1455,12 @@ test("where the board cannot read the file, text can be sent, and the board says
     assert.deepEqual(result.warnings, []);
     assert.deepEqual(result.spec, { status: "draft", rev: 1, path: ".github/specs/ABC-777/spec.md", source: "text", inSync: false });
     assert.equal((await board.get()).spec.text, SPEC);
+
+    assert.equal((await board.post("/api/approve-spec", { rev: result.spec.rev })).status, 200);
+    const { prompt } = session.sent.at(-1);
+    assert.match(prompt, /spec.status が confirmed でなければ.*止まる.*source: "text".*照合できないことをユーザーに伝え.*2 行と残りの本文.*spec.text と見比べ.*すべて一致すれば進む/);
+    const { spec } = await board.update({ spec: { path: result.spec.path } });
+    assert.deepEqual([spec.status, spec.source, spec.inSync], ["confirmed", "text", false]);
 });
 
 test("new wording is never confirmed in the same breath; a chat confirmation names the version read", async () => {
@@ -1543,7 +1571,11 @@ test("a person confirms the spec on the board: what is confirmed is the file", a
     assert.ok(prompt.includes(`\n4. 仕様のファイル（${path}）の冒頭にある次の行を、このとおりに書き換える。`));
     assert.ok(prompt.includes(`   - 状態: 確定\n   ${approvalLine}\n`));
     assert.ok(prompt.includes(`\n5. update_board で spec: { path: "${path}" } を送る（text は送らない）。`));
-    assert.ok(prompt.indexOf("decisions.md") > prompt.indexOf("\n5. "), "nothing is recorded as confirmed before the file was checked");
+    assert.ok(prompt.includes(`\n6. spec-html.md に従い、リポジトリのルートで node <スキルのフォルダ>/scripts/spec-html.mjs ${path}`));
+    assert.match(prompt, /spec.inSync が true.*\n6\. .*spec\.html を再生成.*--check.*\n7\. decisions\.md/);
+    assert.ok(prompt.includes("前に --inline-mermaid で作ったときは、生成にも検査にも同じ指定を付ける。"));
+    assert.ok(prompt.includes("チャットに spec.md と spec.html の実際の保存先を両方書く"));
+    assert.ok(prompt.includes("spec.md だけを指す引き渡しの一文"));
 
     // Confirming twice is harmless and sends nothing more.
     assert.deepEqual(await (await board.post("/api/approve-spec", { rev: 3 })).json(), { ok: true, already: true });
@@ -1659,6 +1691,10 @@ test("仕様を出す: a ready board asks the agent, carrying unsent answers, an
     assert.ok(prompt.includes("- [Q1] どこから申請しますか？（対象の図: S） → 「画面」"), "unsent answers go along");
     assert.ok(prompt.includes('specRequest: { result: "unavailable", reasons: [...] }'));
     assert.ok(prompt.includes("「7. 途中で出力を頼まれたとき」"));
+    assert.ok(prompt.includes("1 件 1 文で 5 件まで"));
+    assert.match(prompt, /spec-html\.md .*scripts\/spec-html\.mjs \.github\/specs\/ABC-77\/spec\.md .*spec\.html を生成.*--check/);
+    assert.ok(prompt.includes("前に --inline-mermaid で作ったときは、生成にも検査にも同じ指定を付ける。"));
+    assert.ok(prompt.includes("チャットに spec.md と spec.html の実際の保存先を両方書く"));
     let state = await board.get();
     assert.deepEqual(state.pendingUserInput, { answers: [], assumptions: [], diagrams: [] }, "what went along counts as sent");
     assert.equal(state.specRequest.state, "requested");
