@@ -1807,7 +1807,7 @@ function buildSpecRequestPrompt(board, pending, { jira, path, readiness }) {
         ...answerLines(pending),
         "sudo-modeling スキルの handoff.md の手順で進めてください。順番を守り、「止まる」に当たったら、その先には進まないでください。",
         OUTPUT_STEP,
-        "出力先や JIRA ID の確認で止まるときは、update_board の stage.note に「チャットで出力先を確認中」「ボードで JIRA ID を確認中」などと書く。回答を得たら「仕様を出す」の押し直しを待たずに同じ依頼を続け、確認中の表示を消す。",
+        "出力先や JIRA ID の確認で止まるときは、update_board の stage.note に「チャットで出力先を確認中」「ボードで JIRA ID を確認中」などと書く。回答を得たら「仕様を出す」の押し直しを待たずに同じ依頼を続け、確認中の表示は、note を空文字か次の作業の文に書き換えて消す（null では消えない）。",
         ...steps.map((step, index) => `${index + 1}. ${step}`),
     ].join("\n");
 }

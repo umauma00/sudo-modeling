@@ -1691,7 +1691,7 @@ test("仕様を出す: a ready board asks the agent, carrying unsent answers, an
     assert.equal(displayPrompt, "sudoボードから仕様の出力を依頼");
     assert.ok(prompt.includes("（boardId: mid-spec）で、ユーザーが「仕様を出す」を押しました。"));
     assert.ok(prompt.includes("- JIRA ID: ABC-77（ユーザーがボードで入力した値です。②で選んだ ID と食い違うときは書く前に確認し、一致するときは聞き直さないでください）"));
-    assert.ok(prompt.includes("出力先や JIRA ID の確認で止まるときは、update_board の stage.note に「チャットで出力先を確認中」「ボードで JIRA ID を確認中」などと書く。回答を得たら「仕様を出す」の押し直しを待たずに同じ依頼を続け、確認中の表示を消す。"));
+    assert.ok(prompt.includes("出力先や JIRA ID の確認で止まるときは、update_board の stage.note に「チャットで出力先を確認中」「ボードで JIRA ID を確認中」などと書く。回答を得たら「仕様を出す」の押し直しを待たずに同じ依頼を続け、確認中の表示は、note を空文字か次の作業の文に書き換えて消す（null では消えない）。"));
     assert.match(prompt, /outputs\.md .*このセッションで選んだ出力先.*3 択/);
     assert.doesNotMatch(prompt, /\.github\/specs|docs\/specs/);
     assert.ok(prompt.includes('spec: { path: "<実際の仕様の相対パス>" }'));

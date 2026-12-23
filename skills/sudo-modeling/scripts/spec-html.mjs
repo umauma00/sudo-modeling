@@ -318,7 +318,7 @@ function readModel(root, modelRel, inputs) {
     return out;
   }
   if (!realDir || !statSync(realDir).isDirectory()) {
-    WARNINGS.push(`「もとのモデル」のフォルダ（${modelRel}）がないので、図は入れていません。`);
+    WARNINGS.push(`「もとのモデル」のフォルダ（${modelRel}）がないので、図は入れていません。リポジトリのルートで実行しているか確かめてください。`);
     return out;
   }
   const take = (file) => {
