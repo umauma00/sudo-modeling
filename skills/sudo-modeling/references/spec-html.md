@@ -119,7 +119,7 @@ frontend-design スキル（anthropics/claude-plugins-official）の手順（案
    node -e "const sri = data => 'sha384-' + require('node:crypto').createHash('sha384').update(data).digest('base64'); console.log(sri(require('node:fs').readFileSync('extensions/sudo-board/public/vendor/mermaid.tiny.js', 'utf8').replace(/\r\n?/g, '\n'))); fetch(process.argv[1]).then(async r => { if (r.ok) console.log(sri(Buffer.from(await r.arrayBuffer()))); else throw Error(r.status) })" "https://cdn.jsdelivr.net/npm/@mermaid-js/tiny@12.4.1/dist/mermaid.tiny.js"
    ```
 
-3. 同じ版のライセンスと第三者通知を `vendor/` の `MERMAID-LICENSE` と `MERMAID-THIRD_PARTY_NOTICES` に反映する。JS 末尾の帰属表示も確認し、依存ライブラリの版、著作権表示、許諾文を上流の通知と区別して追記する。スキルだけでも配れるように、空行を挟んで通知をまとめ直す。
+3. 同じ版のライセンスと第三者通知を `vendor/` の `MERMAID-LICENSE` と `MERMAID-THIRD_PARTY_NOTICES` に反映する。JS 末尾の帰属表示も確認し、依存ライブラリの版、著作権表示、許諾文を上流の通知と区別して追記する。末尾の一覧に載らない js-yaml と dayjs も、同梱 JS 内に残っているか（`js-yaml 4` の文言と `$isDayjsObject`）を確認し、外れていれば通知からも外す。スキルだけでも配れるように、空行を挟んで通知をまとめ直す。
 
    ```sh
    node -e "const fs = require('node:fs'); const read = name => fs.readFileSync('extensions/sudo-board/public/vendor/MERMAID-' + name, 'utf8').replace(/\r\n?/g, '\n'); fs.writeFileSync('skills/sudo-modeling/assets/MERMAID-NOTICES', read('LICENSE') + '\n' + read('THIRD_PARTY_NOTICES'))"
