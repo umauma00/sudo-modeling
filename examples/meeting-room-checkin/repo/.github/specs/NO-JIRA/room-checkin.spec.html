@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Pvah74zoiDhKKEfAPtobNK5vpGUaFSN1LgBRYq9KtGI=' 'sha384-x9RSAz8mJeMvH9PLlc62l/dxoYhNFVxs+Mpv1tFWF6M0TfP4Os3TMf6OsdbUXe0x'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-wzMGvEoqGoXOEGNPRB8yWaDuzWhD7mwu1M9nR0HoZmU=' 'sha384-x9RSAz8mJeMvH9PLlc62l/dxoYhNFVxs+Mpv1tFWF6M0TfP4Os3TMf6OsdbUXe0x'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=1280">
-<meta name="generator" content="sudo-modeling spec-html 4">
+<meta name="generator" content="sudo-modeling spec-html 6">
 <meta name="sudo-spec-source" content=".github/specs/NO-JIRA/room-checkin.spec.md">
 <meta name="sudo-spec-sha256" content="357ed431c4214b9d71b064f321c33f2e035a2ac3fef2e47d65a2ac00beab44b6">
 <meta name="sudo-model-sha256" content="050961ceafff9133cd5bf0554586e75de910db1e58f70ef28c39f8d51b7a17f6">
@@ -293,7 +293,7 @@ html.no-mermaid .no-mermaid-note { display: block; }
 
 @media print {
   body { min-width: 0; font-size: 10.5pt; }
-  .topbar, .nav, .panel, .skip { display: none; }
+  .topbar, .nav, .panel, .skip, .mermaid-notices { display: none; }
   .app { display: block; }
   main { padding: 0; }
   details.more, .sec-readme details { display: block; }
@@ -809,9 +809,9 @@ html.no-mermaid .no-mermaid-note { display: block; }
   window.addEventListener("scroll", function () { if (!ticking) { ticking = true; requestAnimationFrame(mark); } }, { passive: true });
   window.addEventListener("hashchange", mark);
   mark();
-  // 印刷するときは、閉じている部分も開いて出す
+  // 印刷するときは、通知を除いて閉じている部分も開いて出す
   window.addEventListener("beforeprint", function () {
-    document.querySelectorAll("details").forEach(function (d) { if (!d.open) { d.dataset.printOpened = "1"; d.open = true; } });
+    document.querySelectorAll("details:not(.mermaid-notices)").forEach(function (d) { if (!d.open) { d.dataset.printOpened = "1"; d.open = true; } });
   });
   window.addEventListener("afterprint", function () {
     document.querySelectorAll("details[data-print-opened]").forEach(function (d) { d.open = false; delete d.dataset.printOpened; });

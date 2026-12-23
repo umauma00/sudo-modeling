@@ -1,6 +1,7 @@
 {
   "name": "sudo-modeling",
   "private": true,
+  "license": "MIT",
   "description": "sudoモデリングキット（GitHub Copilot 用）のテスト・検証用エントリポイント",
   "engines": {
     "node": ">=20.6"
