@@ -9,6 +9,7 @@
 - [いつ作り直すか](#いつ作り直すか)
 - [ページの構成](#ページの構成)
 - [してはいけないこと](#してはいけないこと)
+- [同梱の Mermaid を更新する](#同梱の-mermaid-を更新する)
 
 ## これは何か
 
@@ -34,6 +35,8 @@ node <このスキルのフォルダ>/scripts/spec-html.mjs .github/specs/ABC-12
 ```
 node <このスキルのフォルダ>/scripts/spec-html.mjs .github/specs/ABC-123/spec.md --check
 ```
+
+同梱版と同じ内容を埋め込むと、ページの末尾に Mermaid のライセンスと第三者通知が付く。スキルだけをコピーするときも `assets/MERMAID-NOTICES` を含める。CDN 版には付かない。リポジトリ内で別の版を指定したときは、その版に必要な通知を別途添える。
 
 埋め込んだときは、再生成にも検査にも、生成時と同じ `--inline-mermaid` を付ける。同梱版を自動で判別するのは `--check` のときだけで、再生成時に指定を省くと CDN 版に戻る。別の内容を埋め込んだ場合や同梱版がない場合は、検査にも `--inline-mermaid=<同じファイルの場所>` が必要である。
 
@@ -104,3 +107,28 @@ frontend-design スキル（anthropics/claude-plugins-official）の手順（案
 - HTML だけを書き換えて、人に確定を求めない。確定の対象は spec.md である。
 - HTML の中身を、spec.md にない文で補わない。足りないと感じたら、それは spec.md の穴なので、`handoff.md` のとおりモデルと spec.md を直す。
 - 実装するエージェントに HTML を渡さない。引き渡しの一文は spec.md を指す。
+
+## 同梱の Mermaid を更新する
+
+キットのリポジトリのルートで行う。
+
+1. `@mermaid-js/tiny` の更新先の版から `dist/mermaid.tiny.js` を取り出し、`extensions/sudo-board/public/vendor/mermaid.tiny.js` を差し替える。README の同梱版の記述も見直す。
+2. `skills/sudo-modeling/scripts/spec-html.mjs` の `MERMAID_CDN` を同じ版にし、`MERMAID_SRI` を次のコマンドで求めた値にする。改行は照合時と同じく LF にそろえる。CDN の配信内容でも同じ値になることを確かめる。
+
+   ```sh
+   node -e 'const js = require("node:fs").readFileSync("extensions/sudo-board/public/vendor/mermaid.tiny.js", "utf8"); console.log("sha384-" + require("node:crypto").createHash("sha384").update(js.replace(/\r\n?/g, "\n")).digest("base64"))'
+   ```
+
+3. 同じ版のライセンスと第三者通知を `vendor/` の `MERMAID-LICENSE` と `MERMAID-THIRD_PARTY_NOTICES` に反映する。JS 末尾の帰属表示も確認し、DOMPurify などの版、著作権者、ライセンスを上流の通知と区別して追記する。スキルだけでも配れるように、次のコマンドで通知をまとめ直す。
+4. 生成結果が変わるので `GENERATOR` の番号を上げ、作例を作り直す。`npm test` で SRI、埋め込み時の通知、作例の `--check` などを確かめる。
+
+```sh
+vendor=extensions/sudo-board/public/vendor
+cat "$vendor/MERMAID-LICENSE" "$vendor/MERMAID-THIRD_PARTY_NOTICES" > skills/sudo-modeling/assets/MERMAID-NOTICES
+node skills/sudo-modeling/scripts/spec-html.mjs examples/meeting-room-checkin/repo/.github/specs/NO-JIRA/room-checkin.spec.md
+npm test
+```
+
+### v13 への移行方針
+
+[公式の移行ガイド](https://mermaid.js.org/config/migration)によると、v13 では `@mermaid-js/tiny` の単一ファイル版（`mermaid.tiny.js`）が廃止された。今回は 12.4.1 のままとする。移行時には、`@mermaid-js/mermaid-base` に必要な図だけを組み合わせる方法と、配布済みの `mermaid.min.js` を使う方法を、容量とボード・HTML のオフライン描画の両面で比べ、同梱方法を決める。

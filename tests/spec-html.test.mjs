@@ -13,6 +13,8 @@ import { build } from "../skills/sudo-modeling/scripts/spec-html.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SCRIPT = path.join(ROOT, "skills/sudo-modeling/scripts/spec-html.mjs");
+const VENDOR = path.join(ROOT, "extensions/sudo-board/public/vendor");
+const NOTICES = path.join(ROOT, "skills/sudo-modeling/assets/MERMAID-NOTICES");
 const EX = path.join(ROOT, "examples/meeting-room-checkin/repo");
 const SPEC_REL = ".github/specs/NO-JIRA/room-checkin.spec.md";
 const specText = readFileSync(path.join(EX, SPEC_REL), "utf8");
@@ -438,11 +440,32 @@ test("9章の図は両側がそろう分だけ比較し、複数なら各タイ�
   assert.doesNotMatch(h, /旧丙/);
 });
 
+test("同梱 Mermaid の改行を LF にそろえた SHA-384 が CDN の SRI と一致する", () => {
+  const js = readFileSync(path.join(VENDOR, "mermaid.tiny.js"), "utf8").replace(/\r\n?/g, "\n");
+  const sri = "sha384-" + createHash("sha384").update(js).digest("base64");
+  assert.equal(html.match(/<script src="[^"]+" integrity="([^"]+)"/)[1], sri);
+});
+
+test("同梱版を埋め込むときだけ Mermaid 本体と第三者の通知を全文載せる", (t) => {
+  const { run, out } = fixture(t);
+  const notices = ["MERMAID-LICENSE", "MERMAID-THIRD_PARTY_NOTICES"]
+    .map((name) => readFileSync(path.join(VENDOR, name), "utf8").replace(/\r\n?/g, "\n")).join("");
+  assert.match(notices, /Knut Sveidqvist[\s\S]*kepano[\s\S]*DOMPurify[\s\S]*Cure53[\s\S]*END OF TERMS AND CONDITIONS/);
+  assert.doesNotMatch(html, /Knut Sveidqvist/);
+  assert.equal(run("--inline-mermaid").status, 0);
+  const embedded = readFileSync(out, "utf8");
+  const escaped = notices.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  assert.ok(embedded.includes(escaped));
+  writeFileSync(out, embedded.replace("Knut Sveidqvist", "変更"));
+  assert.equal(run("--check").status, 1);
+});
+
 test("スキル単体での埋め込み検証と外部 Mermaid の SHA-384 照合", (t) => {
   const install = mkdtempSync(path.join(tmpdir(), "spec-skill-"));
   t.after(() => rmSync(install, { recursive: true, force: true }));
   const script = path.join(install, "skills/sudo-modeling/scripts/spec-html.mjs");
   cpSync(SCRIPT, script);
+  cpSync(NOTICES, path.join(install, "skills/sudo-modeling/assets/MERMAID-NOTICES"));
   const { tmp, out, run } = fixture(t, script);
   const file = path.join(tmp, "mermaid.tiny.js");
   const opt = "--inline-mermaid=" + file;
@@ -458,6 +481,7 @@ test("スキル単体での埋め込み検証と外部 Mermaid の SHA-384 照�
   assert.equal(run(opt).status, 0);
   assert.equal(run("--check", opt).status, 0);
   const original = readFileSync(out, "utf8");
+  assert.match(original, /Knut Sveidqvist/);
   writeFileSync(file, lf.replace(/\n/g, "\r\n"));
   assert.equal(run("--check", opt).status, 0);
   assert.equal(run(opt).status, 0);
@@ -497,6 +521,7 @@ test("同梱版は同じリポジトリ内でパスの大小文字が違って�
   const { root, out, run } = fixture(t, script);
   cpSync(SCRIPT, path.join(root, script));
   const vendor = "extensions/sudo-board/public/vendor/mermaid.tiny.js";
+  cpSync(NOTICES, path.join(root, "skills/sudo-modeling/assets/MERMAID-NOTICES"));
   const file = path.join(root, vendor);
   const alias = path.join(path.dirname(file), "MERMAID.TINY.JS");
   mkdirSync(path.dirname(file), { recursive: true });
@@ -542,6 +567,7 @@ test("--check は CDN の URL、SRI、属性と埋め込みコードの改変を
   const opt = "--inline-mermaid=" + file;
   assert.equal(run(opt).status, 0);
   assert.equal(run("--check", opt).status, 0);
+  assert.doesNotMatch(readFileSync(out, "utf8"), /Knut Sveidqvist/);
   appendFileSync(file, "// 更新");
   assert.equal(run("--check", opt).status, 1);
 });

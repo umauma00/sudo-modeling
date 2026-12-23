@@ -1,4 +1,4 @@
-# sudoモデリングキット（GitHub Copilot 用）v0.6.0
+# sudoモデリングキット（GitHub Copilot 用）v0.7.0
 
 実装に入る前に、要望と仕様を 4 つの図（S システム関連図 / U ユースケース図 / O オブジェクト図 / D ドメインモデル図）で整理するためのキットです。
 
@@ -204,6 +204,10 @@ HTML は、スキルに同梱のスクリプト（`skills/sudo-modeling/scripts/
 - 直した版を配るときは、版の番号を `plugin.json`、`.github/plugin/marketplace.json`（2 か所）、`extensions/sudo-board/package.json`、この README の見出しの 5 か所で同じにそろえて上げてください。
 - このリポジトリでは、プルリクエストを出すたびに、基本的にそのプルリクエストの中で版を上げます。不具合の修正や文言の手直しは 3 つ目の数字（0.4.0 → 0.4.1）、機能の追加や見た目・動きの変更は 2 つ目の数字（0.4.1 → 0.5.0。3 つ目は 0 に戻す）を上げます。いくつかのプルリクエストをまとめて 1 つの版にするときは、まとめたうちの最後のプルリクエストで上げます。
 
+## ライセンス
+
+このキットは [MIT ライセンス](LICENSE) で配布しています。同梱の Mermaid とその依存ライブラリには、それぞれのライセンスが適用されます。
+
 ## 出典
 
 - sudoモデリングは松岡幸一郎氏が提唱している手法です。このキットは、氏の公開資料の考え方（4 つの図、具体と抽象の往復、成果物よりも議論の過程、質問で論点を引き出す、ストックとフローの区別）をもとに、進め方を独自に組み立てたものです。
@@ -211,4 +215,4 @@ HTML は、スキルに同梱のスクリプト（`skills/sudo-modeling/scripts/
   - [AI時代に改めて考える、ドメイン駆動設計](https://speakerdeck.com/littlehands/aishi-dai-nigai-metekao-eru-domeinqu-dong-she-ji-moderinguga-aihenogong-tong-yan-yu-ninaru)
   - [DDD×仕様駆動で回す高品質開発のプロセス設計](https://speakerdeck.com/littlehands/dddxshi-yang-qu-dong-dehui-sugao-pin-zhi-kai-fa-nopurosesushe-ji)
 - canvas 拡張の仕組み: [Working with canvas extensions in the GitHub Copilot app](https://docs.github.com/en/copilot/how-tos/github-copilot-app/working-with-canvas-extensions)
-- 図の描画: [Mermaid](https://mermaid.js.org/)（MIT。`extensions/sudo-board/public/vendor/` にライセンスを同梱）
+- 図の描画: [Mermaid](https://mermaid.js.org/)（[MIT](extensions/sudo-board/public/vendor/MERMAID-LICENSE)）。[Pele と DOMPurify の通知](extensions/sudo-board/public/vendor/MERMAID-THIRD_PARTY_NOTICES)も同梱しています。[同梱の Mermaid を更新する手順](skills/sudo-modeling/references/spec-html.md#同梱の-mermaid-を更新する)

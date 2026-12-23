@@ -14,7 +14,7 @@ import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const GENERATOR = "sudo-modeling spec-html 4";
+const GENERATOR = "sudo-modeling spec-html 5";
 const MERMAID_CDN = "https://cdn.jsdelivr.net/npm/@mermaid-js/tiny@12.4.1/dist/mermaid.tiny.js";
 const MERMAID_SRI = "sha384-x9RSAz8mJeMvH9PLlc62l/dxoYhNFVxs+Mpv1tFWF6M0TfP4Os3TMf6OsdbUXe0x";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -77,6 +77,7 @@ function inside(root, file) {
   return rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel);
 }
 
+const mermaidSri = (s) => "sha384-" + createHash("sha384").update(s).digest("base64");
 const sha = (s) => createHash("sha256").update(s).digest("hex");
 
 // ---------- Markdown（spec.md の決まった形だけ）を読む ----------
@@ -779,7 +780,17 @@ export function build(specText, { root, specRel, mermaidInline = null, inputs = 
   const specHash = sha(specText.replace(/\r\n?/g, "\n"));
   const modelHash = sha(model.files.map((f) => `${f.name}:${f.hash}`).join("\n"));
   const client = `\n${CLIENT_JS}\n`;
-  const embedded = mermaidInline?.replace(/\r\n?/g, "\n").replace(/<\/script/gi, "<\\/script");
+  const source = mermaidInline?.replace(/\r\n?/g, "\n");
+  let notices = "";
+  // リポジトリ内で指定した別の版に、同梱版の通知を付けない。
+  if (source && mermaidSri(source) === MERMAID_SRI) {
+    const skill = path.resolve(HERE, "..");
+    const file = inputFile(skill, path.join(skill, "assets/MERMAID-NOTICES"));
+    inputs.add(file);
+    const text = readFileSync(file, "utf8").replace(/\r\n?/g, "\n");
+    notices = `\n  <details><summary>Mermaid のライセンスと第三者通知</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(text)}</pre></details>`;
+  }
+  const embedded = source?.replace(/<\/script/gi, "<\\/script");
   const mermaidTag = "<!--sudo:mermaid-->" + (embedded
     ? `<script>${embedded}</script>`
     : `<script src="${MERMAID_CDN}" integrity="${MERMAID_SRI}" crossorigin="anonymous" referrerpolicy="no-referrer"></script>`) + "<!--/sudo:mermaid-->";
@@ -846,7 +857,7 @@ ${sectionHtml.join("\n\n")}
 <footer class="colophon">
   <p>このページは <code>${esc(specRel || "spec.md")}</code> から作った、レビュー用の表示です。実装する側が読むのは spec.md で、内容が食い違うときは spec.md が正しいものです。図は「もとのモデル」の Mermaid を描いたもので、spec.md にはありません。</p>
   <p>直すときは、このページではなくモデルと spec.md を直し、このページを作り直してください。spec.md の SHA-256: <code>${specHash.slice(0, 12)}</code></p>
-  <p class="no-mermaid-note">図を描けませんでした。Mermaid を読み込めなかったため、図のもとの記述をそのまま表示しています。ネットワークにつながった状態で開くか、<code>--inline-mermaid</code> を付けて作り直してください。</p>
+  <p class="no-mermaid-note">図を描けませんでした。Mermaid を読み込めなかったため、図のもとの記述をそのまま表示しています。ネットワークにつながった状態で開くか、<code>--inline-mermaid</code> を付けて作り直してください。</p>${notices}
 </footer>
 </div>
 </main>
@@ -1330,7 +1341,7 @@ function main() {
       throw new Error(`Mermaid が正しい UTF-8 ではありません: ${file}`);
     }
     if (bundled || external) {
-      const sri = "sha384-" + createHash("sha384").update(mermaidInline).digest("base64");
+      const sri = mermaidSri(mermaidInline);
       if (sri !== MERMAID_SRI) throw new Error(`${bundled ? "同梱" : "リポジトリ外"}の Mermaid が指定の版（SHA-384）と一致しません。`);
     }
     if (!mermaidInline.trim()) throw new Error("Mermaid のファイルが空です。");
