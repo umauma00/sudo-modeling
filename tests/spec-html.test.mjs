@@ -212,11 +212,19 @@ test("条件節の直後のシステムは右、表示を確認する人の手�
     "予約を解放した際、システムは通知する。",
     "20万円以上の時、システムは尋ねる。",
     "社員が画面を開いたあと、システムが予約を表示する。",
+    "社員がボタンを押すと、システムは予約を記録する。",
+    "社員が、画面を開いたあと、システムが予約を表示する。",
+    "システムが作成した申請を、外部システムが記録する。",
+    "開始 15 分後に、システムが予約を解放する。",
+    "システムが送った通知を社員が開くと、システムが既読にする。",
     "システムが送った通知に未読フラグが付く。",
     "システムが表示した一覧に対象予約が表示される。",
     "システムが出した候補から最初の予約が選ばれる。",
   ];
   const actor = [
+    "システムが作成した申請を、総務担当者が承認する。",
+    "システムが作成する申請を社員が承認する。",
+    "システムが管理している予約を社員が取り消す。",
     "予約が 2 件あるとき、システムが出した予約から社員が 1 件を選ぶ。",
     "チェックインできない場合、システムが表示した理由を社員が読む。",
     "システムが表示した理由を社員が読む。",
@@ -241,13 +249,14 @@ test("条件節の直後のシステムは右、表示を確認する人の手�
 });
 
 test("複数アクターの誰が主語でもシステムの手順と区別する", () => {
-  for (const actors of ["社員、総務担当者", "社員, 総務担当者", "社員・総務担当者", "社員/総務担当者", "社員／総務担当者／"]) {
+  for (const actors of ["社員、総務担当者", "社員, 総務担当者", "社員・総務担当者", "社員/総務担当者", "社員／総務担当者／", "社員か総務担当者", "社員と総務担当者"]) {
     const h = build(["## 7. ユースケース", `- UC4 予約を取り消す（${actors}）`, "  - 基本の流れ:",
       "    1. システムが提示した申請を社員が承認する。",
       "    2. システムが提示した予約を総務担当者が取り消す。",
       "    3. システムが送った通知に未読フラグが付く。",
+      "    4. 予約者か総務担当者が、画面を開いたあと、システムが提示した予約を取り消す。",
     ].join("\n"));
-    assert.deepEqual([...h.matchAll(/class="step step-(\w+)/g)].map((m) => m[1]), ["actor", "actor", "sys"], actors);
+    assert.deepEqual([...h.matchAll(/class="step step-(\w+)/g)].map((m) => m[1]), ["actor", "actor", "sys", "actor"], actors);
   }
 });
 
@@ -475,7 +484,7 @@ test("リポジトリへのリンク経由でも改変された同梱版を拒�
 
 test("同梱版は同じリポジトリ内でパスの大小文字が違っても照合する", (t) => {
   const script = "skills/sudo-modeling/scripts/spec-html.mjs";
-  const { root, run } = fixture(t, script);
+  const { root, out, run } = fixture(t, script);
   cpSync(SCRIPT, path.join(root, script));
   const vendor = "extensions/sudo-board/public/vendor/mermaid.tiny.js";
   const file = path.join(root, vendor);
@@ -487,6 +496,7 @@ test("同梱版は同じリポジトリ内でパスの大小文字が違って�
     // 別ファイルならリポジトリ内の指定版として使える。
     writeFileSync(alias, "// 指定版");
     assert.equal(run("--inline-mermaid=" + alias).status, 0);
+    assert.ok(readFileSync(out, "utf8").includes("// 指定版"));
     rmSync(alias);
     linkSync(file, alias);
   }

@@ -14,7 +14,7 @@ import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const GENERATOR = "sudo-modeling spec-html 3";
+const GENERATOR = "sudo-modeling spec-html 4";
 const MERMAID_CDN = "https://cdn.jsdelivr.net/npm/@mermaid-js/tiny@12.4.1/dist/mermaid.tiny.js";
 const MERMAID_SRI = "sha384-x9RSAz8mJeMvH9PLlc62l/dxoYhNFVxs+Mpv1tFWF6M0TfP4Os3TMf6OsdbUXe0x";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -452,7 +452,8 @@ function renderStates(blocks, model, modelRel) {
 function isSystemStep(text, actors) {
   // 条件節の途中にも読点が入る。句点を越えて別の文の主語は拾わない。
   const sentence = text.split("。", 1)[0].replace(/^(?:たとえば|例えば)[、,]\s*/, "");
-  const subject = sentence.match(/^(?:.+?(?:ば|たら|なら|(?:とき|場合|時|際)に?は?|あと[でに]?)[、,]\s*)?(?:この)?システム[がは]/);
+  // 条件節にも「システムが」があれば、最後の条件節に続く主語を優先する。
+  const subject = sentence.match(/^(?:.+(?:ば|たら|なら|と|(?:とき|場合|時|際)に?は?|(?:あと|後)[でに]?)[、,]\s*)?(?:この)?システム[がは]/);
   if (!subject) return false;
   const body = sentence.slice(subject[0].length);
   // 表示内容を確認するのは人。確認者が明記される場合もある。
@@ -464,12 +465,15 @@ function isSystemStep(text, actors) {
   // 「システムが出した予約」などの後ろにある主節を見る。
   // 「未読フラグが付く」のような無生物の主語だけでは人側に移さない。
   if (subject[0].endsWith("が")) {
-    const modifier = body.match(/^(?:[^、,。]{1,12}[にで])?(?:出した|表示した|提示した|送った)/);
+    const modifier = body.match(/^[^、,。]*?(?:出した|送った|する|した|している)(?=[^、,。])/);
     if (modifier) {
       const rest = body.slice(modifier[0].length);
       // 「社員が、…あと、システムが提示した申請を承認する」の主語は文頭にある。
+      const lead = sentence.match(/^([^、,]+?)[がは][、,]/)?.[1];
       if (actors.some((name) => rest.includes(name + "が") || rest.includes(name + "は")
-        || (sentence.startsWith(name) && /^[がは][、,]/.test(sentence.slice(name.length))))) return false;
+        || lead?.endsWith(name))) return false;
+      // 「申請を、総務担当者が承認する」のように欄にない人が操作することもある。
+      if (/を[、,]?\s*[^、,]*?(?:者|員|担当)[がは]/.test(rest)) return false;
       if (/(?:を|[がは]\s*)(?:選ぶ|読む|確認する|確かめる)$/.test(rest)) return false;
     }
   }
@@ -496,7 +500,8 @@ function renderUseCases(blocks, model, modelRel) {
       let flowHtml = "";
       if (flow) {
         const steps = flow.node.children;
-        const actors = actor.split(/[、,・/／]/).map((name) => name.trim()).filter(Boolean);
+        // 名前の途中で切りにくいよう、「か」「と」は漢字に挟まれた場合だけ区切る。
+        const actors = actor.split(/[、,・/／]|(?<=\p{Script=Han})[かと](?=\p{Script=Han})/u).map((name) => name.trim()).filter(Boolean);
         flowHtml = `<h4 class="flow-title">基本の流れ</h4><div class="flow" role="list" aria-label="${esc(name)}の基本の流れ">
   <div class="lane-head lane-actor">${esc(actor || "人")}</div><div class="lane-head lane-sys">システム</div>
   ${steps.map((s, i) => {
@@ -1264,9 +1269,11 @@ function outputFile(root, file) {
 // 検査後に出力先がリンクに変わっても、その先に書き込まない。
 function writeHtml(out, html) {
   const temp = path.join(path.dirname(out), `.spec-${randomUUID()}.tmp`);
-  writeFileSync(temp, html, { flag: "wx" });
-  try { renameSync(temp, out); }
-  catch (e) {
+  try {
+    writeFileSync(temp, html, { flag: "wx" });
+    renameSync(temp, out);
+  } catch (e) {
+    if (e.code === "EEXIST" && e.syscall === "open") throw e;
     try { unlinkSync(temp); } catch { /* 書き出しのエラーを優先する */ }
     throw e;
   }
