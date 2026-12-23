@@ -532,6 +532,7 @@ test("submit sends one prompt with answers, verdicts and the comment", async () 
     assert.match(prompt, /outputs\.md .*未選択なら既存の場所.*新規なら 3 択/);
     assert.match(prompt, /選んだモデルのフォルダ/);
     assert.doesNotMatch(prompt, /docs\/model/);
+    assert.ok(prompt.includes("「仕様を出す」の確認への回答なら、押し直しを待たずに handoff.md の 7 に従って同じ依頼を再開する。"));
     assert.ok(prompt.includes("（boardId: submit）で、ユーザーが回答しました。"));
     assert.ok(prompt.includes("- [Q1] どこから申請しますか？（対象の図: S） → 「両方（補足: まず画面）」"));
     assert.ok(prompt.includes("- [A2] 上長の承認はない（対象の図: S） → 違う: 「20万円以上は上長承認」"));
@@ -1689,7 +1690,8 @@ test("仕様を出す: a ready board asks the agent, carrying unsent answers, an
     const { prompt, displayPrompt } = session.sent.at(-1);
     assert.equal(displayPrompt, "sudoボードから仕様の出力を依頼");
     assert.ok(prompt.includes("（boardId: mid-spec）で、ユーザーが「仕様を出す」を押しました。"));
-    assert.ok(prompt.includes("- JIRA ID: ABC-77（ユーザーがボードで入力した値です。聞き直さないでください）"));
+    assert.ok(prompt.includes("- JIRA ID: ABC-77（ユーザーがボードで入力した値です。②で選んだ ID と食い違うときは書く前に確認し、一致するときは聞き直さないでください）"));
+    assert.ok(prompt.includes("出力先や JIRA ID の確認で止まるときは、update_board の stage.note に「チャットで出力先を確認中」「ボードで JIRA ID を確認中」などと書く。回答を得たら「仕様を出す」の押し直しを待たずに同じ依頼を続け、確認中の表示を消す。"));
     assert.match(prompt, /outputs\.md .*このセッションで選んだ出力先.*3 択/);
     assert.doesNotMatch(prompt, /\.github\/specs|docs\/specs/);
     assert.ok(prompt.includes('spec: { path: "<実際の仕様の相対パス>" }'));

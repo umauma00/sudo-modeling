@@ -85,7 +85,7 @@ description: 実装に入る前に、要望と仕様を図で整理する sudo�
 - `references/diagrams.md` — 4 つの図の描き方、Mermaid の雛形、記法の落とし穴。各図を初めて描く前に読む。
 - `references/dialogue.md` — 仮定と質問の書き方、図ごとの「穴」の観点、1 ループの実例。質問を作るときに読む。
 - `references/canvas.md` — sudoボードのアクションと使い方、別の canvas やチャットで代用する方法。図を出す前に読む。
-- `references/outputs.md` — 出力先の選び方と構成と各ファイルの形式、ビジネス確認資料、受入基準の下書き。開始直後と保存するときに読む。
+- `references/outputs.md` — 出力先の選び方とフォルダ構成、各ファイルの形式、ビジネス確認資料、受入基準の下書き。開始直後と保存するときに読む。
 - `references/handoff.md` — 下書きの出し方、保存先の決め方（JIRA ID を聞く）、文字だけの仕様の形式、確定の手順。仕様にまとめるときに読む。
 - `references/spec-html.md` — spec.md からレビュー用の HTML を作るスクリプト（`scripts/spec-html.mjs`）の使い方と、作り直すとき、ページの構成。仕様をファイルに書くときに読む。
 - `references/testcases.md` — 受入テストケースの範囲、書き方、出力の形式。仕様からテストケースを作るときに読む。

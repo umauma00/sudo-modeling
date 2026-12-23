@@ -178,7 +178,7 @@ HTML は、スキルに同梱のスクリプト（`skills/sudo-modeling/scripts/
 
 - `npm run check:versions`: キットの版数 5 か所が一致していることの確認
 - `npm run check:spec-html`: 作例のレビュー用 HTML が `spec.md` とモデルに追いついていることの確認（`--check`）
-- `npm run test:spec-html`: レビュー用 HTML を作るスクリプトのテスト
+- `npm run test:spec-html`: 出力先の選択・配置とレビュー用 HTML を作るスクリプトのテスト
 - `npm run test:example`: 作例（`examples/meeting-room-checkin/repo`）のテスト（`TZ=Asia/Tokyo` を設定して実行）
 - `npm run test:board`: sudoボードのブラウザなしテスト
 
