@@ -2,8 +2,10 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Pvah74zoiDhKKEfAPtobNK5vpGUaFSN1LgBRYq9KtGI=' 'sha384-x9RSAz8mJeMvH9PLlc62l/dxoYhNFVxs+Mpv1tFWF6M0TfP4Os3TMf6OsdbUXe0x'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=1280">
-<meta name="generator" content="sudo-modeling spec-html 3">
+<meta name="generator" content="sudo-modeling spec-html 4">
 <meta name="sudo-spec-source" content=".github/specs/NO-JIRA/room-checkin.spec.md">
 <meta name="sudo-spec-sha256" content="357ed431c4214b9d71b064f321c33f2e035a2ac3fef2e47d65a2ac00beab44b6">
 <meta name="sudo-model-sha256" content="050961ceafff9133cd5bf0554586e75de910db1e58f70ef28c39f8d51b7a17f6">
@@ -153,7 +155,7 @@ ol.rules > li { border-bottom: 1px solid var(--line-2); }
 ol.rules .row { padding-top: .9rem; padding-bottom: .9rem; }
 ol.rules .row-body { display: grid; grid-template-columns: 3.4rem minmax(0, 1fr); }
 ol.rules .rid { margin: 0; font-size: 1rem; }
-.rule-text { grid-column: 2; }
+.rule-text, ol.rules .row-body > pre.code { grid-column: 2; }
 .cov { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; margin-top: .4rem; }
 .cov-k { font-size: .78rem; color: var(--ink-2); margin-right: .1rem; }
 .cov-k ~ .cov-k { margin-left: .9rem; }
@@ -271,13 +273,13 @@ details.more[open] > summary { border-bottom: 1px solid var(--line-2); margin-bo
 .pn-item .rid { margin-right: .4rem; }
 
 /* 「判断待ちだけ」 */
-body.only-open .sec:not(:has([data-open])):not(.sec-readme), body.only-open .sec-readme, body.only-open .hero-guide,
+body.only-open .sec:not(:has([data-open])), body.only-open .hero-guide,
 body.only-open .fig, body.only-open details.more, body.only-open .table-wrap,
 body.only-open ul.list li:not(:has([data-open])), body.only-open ol.rules > li:not(:has([data-open])),
-body.only-open .uc:not(:has([data-open])), body.only-open .ac:not([data-open]),
-body.only-open .step:not([data-open]), body.only-open .lane-head, body.only-open .flow::before,
+body.only-open .uc:not(:has([data-open])), body.only-open .ac:not([data-open]):not(:has([data-open])),
+body.only-open .step:not([data-open]):not(:has([data-open])), body.only-open .lane-head, body.only-open .flow::before,
 body.only-open .scope:not(:has([data-open])), body.only-open .open:not(:has([data-open])), body.only-open .sub:not(:has([data-open])),
-body.only-open .sec > .note, body.only-open .uc-pre, body.only-open .uc-fail:not(:has([data-open])), body.only-open .flow-title { display: none; }
+body.only-open .sec > .note, body.only-open .uc-pre:not(:has(+ ul.list.d1 [data-open])), body.only-open .uc-fail:not(:has([data-open])), body.only-open .flow-title { display: none; }
 body.only-open .flow { grid-template-columns: 1fr; }
 body.only-open .nav li:not([data-open-sec]) a { opacity: .4; pointer-events: none; }
 body.only-open .step { grid-column: 1; }
@@ -323,7 +325,7 @@ html.no-mermaid .no-mermaid-note { display: block; }
     <li data-open-sec><a href="#s5"><span class="nav-n">5</span><span class="nav-t">ルールと制約</span><span class="nav-badge c-hyp" title="判断待ち 4 件">4</span></a></li>
     <li><a href="#s6"><span class="nav-n">6</span><span class="nav-t">状態の移り変わり</span></a></li>
     <li><a href="#s7"><span class="nav-n">7</span><span class="nav-t">ユースケース</span></a></li>
-    <li data-open-sec><a href="#s8"><span class="nav-n">8</span><span class="nav-t">受入基準</span><span class="nav-badge c-hyp" title="判断待ち 4 件">4</span></a></li>
+    <li data-open-sec><a href="#s8"><span class="nav-n">8</span><span class="nav-t">受入基準</span><span class="nav-badge c-hyp" title="判断待ち 2 件">2</span></a></li>
     <li><a href="#s9"><span class="nav-n">9</span><span class="nav-t">既存システムとの関係</span></a></li>
     <li data-open-sec><a href="#s10"><span class="nav-n">10</span><span class="nav-t">未確定事項と仮定</span><span class="nav-badge c-unv" title="判断待ち 5 件">5</span></a></li>
     <li><a href="#s11"><span class="nav-n">11</span><span class="nav-t">変更履歴</span></a></li>
@@ -473,7 +475,7 @@ html.no-mermaid .no-mermaid-note { display: block; }
   <div class="step step-sys " role="listitem"><span class="step-n">2</span><div class="step-body">システムが、その会議室で、いまチェックインの受付時間内にあり、まだチェックインのない「有効」の予約を出す。<span class="tag c-from"><span class="tag-refs">（<a class="ref" href="#R2">R2</a>）</span></span></div></div>
   <div class="step step-actor " role="listitem"><span class="step-n">3</span><div class="step-body">社員が、チェックインする。予約が 2 件出ているときは、1 件を選ぶ。<span class="tag c-from"><span class="tag-refs">（<a class="ref" href="#R17">R17</a>）</span></span></div></div>
   <div class="step step-sys " role="listitem"><span class="step-n">4</span><div class="step-body">システムが、その予約に、日時とチェックインした社員を記録する。<span class="tag c-from"><span class="tag-refs">（<a class="ref" href="#R3">R3</a>）</span></span></div></div>
-  <div class="step step-actor " role="listitem"><span class="step-n">5</span><div class="step-body">その予約に続けて同じ予約者が同じ会議室を予約していれば、システムは続く予約にもチェックインを記録する。<span class="tag c-from"><span class="tag-refs">（<a class="ref" href="#R11">R11</a>、<a class="ref" href="#R12">R12</a>、<a class="ref" href="#R13">R13</a>）</span></span></div></div>
+  <div class="step step-sys " role="listitem"><span class="step-n">5</span><div class="step-body">その予約に続けて同じ予約者が同じ会議室を予約していれば、システムは続く予約にもチェックインを記録する。<span class="tag c-from"><span class="tag-refs">（<a class="ref" href="#R11">R11</a>、<a class="ref" href="#R12">R12</a>、<a class="ref" href="#R13">R13</a>）</span></span></div></div>
 </div>
   <div class="uc-fail"><h4>うまくいかない場合</h4><ul class="list d0"><li><div class="row  has-tag "><div class="row-body">その会議室に、いまチェックインの受付時間内の予約がない。システムはチェックインを受け付けず、理由を表示する。</div><div class="row-mark"><span class="tag c-from"><span class="tag-refs">（<a class="ref" href="#R2">R2</a>）</span></span></div></div></li></ul></div>
   
@@ -502,7 +504,7 @@ html.no-mermaid .no-mermaid-note { display: block; }
 </article>
 </section>
 
-<section class="sec" id="s8"><h2><span class="sec-n">8</span><span class="sec-t">受入基準</span><span class="sec-open">判断待ち 4</span></h2>
+<section class="sec" id="s8"><h2><span class="sec-n">8</span><span class="sec-t">受入基準</span><span class="sec-open">判断待ち 2</span></h2>
 <p class="note">日付はすべて 2027-01-12。人名と予約の番号は架空のもの。</p>
 <article class="ac c-ok" id="AC1">
   <div class="row c-ok has-tag ac-head"><div class="row-body"><b class="rid">AC1</b></div><div class="row-mark"><span class="tag c-ok"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="tag-label">確認済み</span><span class="tag-refs"><a class="ref" href="#UC2">UC2</a>, <a class="ref" href="#R2">R2</a>, <a class="ref" href="#R3">R3</a></span></span></div></div>
@@ -739,7 +741,7 @@ html.no-mermaid .no-mermaid-note { display: block; }
 <div class="open open-before"><h3>実装の前に確かめること</h3><p class="open-sub">答えが出るまで、関係する部分を実装しない</p><ul class="list d0"><li><div class="row c-unv has-tag " id="o-Q5" data-open><div class="row-body"><b class="rid">Q5</b> チェックインが記録された予約を、予約者と総務担当者が取り消せるか（早く終わったので空けたい場面）。聞く相手: 総務。答えが出るまで、取消の処理には手を入れない（いまの処理のままだと、チェックインのあとでも取り消せる）。</div><div class="row-mark"><span class="tag c-unv"><span class="tag-label">未確認</span></span></div></div></li></ul></div>
 <div class="open open-assume"><h3>仮定のまま実装してよいこと</h3><p class="open-sub">違っていたときに直しやすい形で実装する</p><ul class="list d0"><li><div class="row c-hyp has-tag " id="o-R5" data-open><div class="row-body"><b class="rid">R5</b> 自動解放は、開始 15 分後を過ぎてから 1 分以内に行う。違っていた場合: 定期実行の間隔だけが変わる。間隔を 1 か所で持つ。</div><div class="row-mark"><span class="tag c-hyp"><span class="tag-label">仮置き</span><span class="tag-refs">A10</span></span></div></div></li><li><div class="row c-hyp has-tag " id="o-R13" data-open><div class="row-body"><b class="rid">R13</b> 引き継いだチェックインには、引き継いだことを記録する。違っていた場合: 記録する項目が 1 つ減る。</div><div class="row-mark"><span class="tag c-hyp"><span class="tag-label">仮置き</span><span class="tag-refs">A9</span></span></div></div></li><li><div class="row c-hyp has-tag " id="o-R15" data-open><div class="row-body"><b class="rid">R15</b> チェックインを取り消す操作はない。確認する相手: 総務。違っていた場合: 取り消す操作と、取り消したあと自動解放の対象に戻すかを決める必要がある。</div><div class="row-mark"><span class="tag c-hyp"><span class="tag-label">仮置き</span><span class="tag-refs">K8</span></span></div></div></li><li><div class="row c-hyp has-tag " id="o-R16" data-open><div class="row-body"><b class="rid">R16</b> URL を共有すれば離れた場所からチェックインできるが、防がない。確認する相手: 総務。違っていた場合: その場にいることを確かめる仕組みが要り、範囲が広がる。</div><div class="row-mark"><span class="tag c-hyp"><span class="tag-label">仮置き</span><span class="tag-refs">A11</span></span></div></div></li></ul></div>
 <div class="open open-other"><h3>受入基準がまだないもの</h3><ul class="list d0"><li><div class="row   "><div class="row-body"><a class="ref" href="#R13">R13</a>（引き継ぎの記録）。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body"><a class="ref" href="#R14">R14</a>（チェックイン前の取消）。いまの取消のテストはあるが、チェックインと組み合わせた受入基準はない。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body"><a class="ref" href="#R15">R15</a>、<a class="ref" href="#R16">R16</a>。</div><div class="row-mark"></div></div></li></ul></div>
-<div class="open open-other"><h3>英語名が未確定の用語</h3><ul class="list d0"><li><div class="row   "><div class="row-body"><span class="lbl">チェックイン（候補:</span>CheckIn）。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body"><span class="lbl">自動解放（候補:</span>状態の値 <code>released</code>）。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body">引き継ぎ（候補なし）。</div><div class="row-mark"></div></div></li></ul></div>
+<div class="open open-other"><h3>英語名が未確定の用語</h3><ul class="list d0"><li><div class="row   "><div class="row-body">チェックイン（候補: CheckIn）。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body">自動解放（候補: 状態の値 <code>released</code>）。</div><div class="row-mark"></div></div></li><li><div class="row   "><div class="row-body">引き継ぎ（候補なし）。</div><div class="row-mark"></div></div></li></ul></div>
 </section>
 
 <section class="sec" id="s11"><h2><span class="sec-n">11</span><span class="sec-t">変更履歴</span></h2>
@@ -775,13 +777,13 @@ html.no-mermaid .no-mermaid-note { display: block; }
 <p class="pn-note pn-foot">上の 2 つは「<a href="#s10">未確定事項と仮定</a>」の各項目の、最初の文の抜粋です。</p>
 </aside>
 </div>
-<!--sudo:mermaid--><script src="https://cdn.jsdelivr.net/npm/@mermaid-js/tiny@12.4.1/dist/mermaid.tiny.js" integrity="sha384-x9RSAz8mJeMvH9PLlc62l/dxoYhNFVxs+Mpv1tFWF6M0TfP4Os3TMf6OsdbUXe0x" crossorigin="anonymous"></script><!--/sudo:mermaid-->
+<!--sudo:mermaid--><script src="https://cdn.jsdelivr.net/npm/@mermaid-js/tiny@12.4.1/dist/mermaid.tiny.js" integrity="sha384-x9RSAz8mJeMvH9PLlc62l/dxoYhNFVxs+Mpv1tFWF6M0TfP4Os3TMf6OsdbUXe0x" crossorigin="anonymous" referrerpolicy="no-referrer"></script><!--/sudo:mermaid-->
 <script>
 
 (function () {
   // 表示の切り替え（すべて / 判断待ちだけ）
   document.querySelectorAll('.filter input[name="view"]').forEach(function (r) {
-    r.addEventListener("change", function () { document.body.classList.toggle("only-open", r.value === "open" && r.checked); });
+    r.addEventListener("change", function () { document.body.classList.toggle("only-open", r.value === "open" && r.checked); mark(); });
   });
   // いま読んでいる章を、左の目次で示す（上の帯のすぐ下を過ぎた、最後の章）
   var links = {};
@@ -790,13 +792,13 @@ html.no-mermaid .no-mermaid-note { display: block; }
   var ticking = false;
   function mark() {
     ticking = false;
-    var cur = secs.length ? secs[0].id : null;
+    var cur = null;
     var atEnd = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
     secs.forEach(function (s) {
       if (s.offsetParent === null) return;
       var top = s.getBoundingClientRect().top;
       // 最下端まで来たら、画面に頭が見えている最後の章を「いま」とする（最後の章は上まで届かないため）
-      if (top < 140 || (atEnd && top < window.innerHeight)) cur = s.id;
+      if (cur === null || top < 140 || (atEnd && top < window.innerHeight)) cur = s.id;
     });
     Object.keys(links).forEach(function (k) {
       var on = k === cur;
