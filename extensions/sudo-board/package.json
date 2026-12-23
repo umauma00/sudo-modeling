@@ -1,6 +1,6 @@
 {
   "name": "sudo-board",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "license": "MIT",
   "description": "sudoモデリングの壁打ち用ボード（GitHub Copilot canvas 拡張）",
   "type": "module",
@@ -10,6 +10,6 @@
     "node": ">=20.6"
   },
   "scripts": {
-    "test": "node --import ./test/register-stub.mjs --test test/board.test.mjs"
+    "test": "node --import ./test/register-stub.mjs --test test/board.test.mjs test/inputs.test.mjs"
   }
 }

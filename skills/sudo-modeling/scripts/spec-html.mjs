@@ -14,7 +14,7 @@ import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const GENERATOR = "sudo-modeling spec-html 6";
+const GENERATOR = "sudo-modeling spec-html 7";
 const MERMAID_CDN = "https://cdn.jsdelivr.net/npm/@mermaid-js/tiny@12.4.1/dist/mermaid.tiny.js";
 const MERMAID_SRI = "sha384-x9RSAz8mJeMvH9PLlc62l/dxoYhNFVxs+Mpv1tFWF6M0TfP4Os3TMf6OsdbUXe0x";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -469,9 +469,11 @@ function renderStates(blocks, model, modelRel) {
 
 function isSystemStep(text, actors) {
   // 条件節の途中にも読点が入る。句点を越えて別の文の主語は拾わない。
-  const sentence = text.split("。", 1)[0].replace(/^(?:たとえば|例えば)[、,]\s*/, "");
+  // 文頭のつなぎの言葉や時刻は、主語の判定に使わない。
+  const sentence = text.split("。", 1)[0]
+    .replace(/^(?:(?:次に|続いて|つづいて|最後に)[、,]?\s*|(?:たとえば|例えば|まず|さらに|また|そして|(?:夜間|深夜|早朝|毎[^、,。がは]*)に?)[、,]\s*)+/, "");
   // 条件節にも「システムが」があれば、最後の条件節に続く主語を優先する。
-  const subject = sentence.match(/^(?:.+(?:ば|たら|なら|と|(?:とき|場合|時|際)に?は?|(?:あと|後)[でに]?)[、,]\s*)?(?:この)?システム[がは]/);
+  const subject = sentence.match(/^(?:.+(?:ば|たら|なら|と|(?:とき|場合|時|際)に?は?|(?:あと|後)[でに]?|(?:について|に対して)は?|を受けて|に応じて|に基づいて|に従って|ため(?:に)?)[、,]\s*)?(?:この)?システム[がは]/);
   if (!subject) return false;
   const body = sentence.slice(subject[0].length);
   // 表示内容を確認するのは人。確認者が明記される場合もある。

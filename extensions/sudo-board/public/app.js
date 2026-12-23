@@ -70,6 +70,10 @@ import { pendingInputs, toggleState } from "./inputs.js";
     renderSend();
   });
   let shownFailure = null;
+  // The server no longer accepts this panel (the repository was switched, or the board
+  // was opened anew): nothing done here can reach it, so say so and keep saying it.
+  const LOST_MESSAGE = "ボードとの接続が切れました。リポジトリを切り替えたあとの古いパネルは使えません。エージェントに「sudoボードを開き直して」と頼んでください。";
+  let lost = false;
   const openDetails = new Set();
   const svgCache = new Map(); // diagram id -> { rev, source, theme, svg, error }
   const rendering = new Set();
@@ -126,6 +130,11 @@ import { pendingInputs, toggleState } from "./inputs.js";
         data = await res.json();
       } catch {
         // Non-JSON error body.
+      }
+      if (res.status === 403) {
+        lost = true;
+        renderSend();
+        return { ok: false, message: LOST_MESSAGE, status: 403 };
       }
       if (!res.ok && data.ok !== false) data = { ok: false, message: `保存できませんでした（HTTP ${res.status}）。` };
       return res.ok ? data : { ...data, status: res.status };
@@ -394,13 +403,41 @@ import { pendingInputs, toggleState } from "./inputs.js";
     return button;
   }
 
+  const assumptionKey = (a) => `a:${a.id}:${a.rev}`;
+
+  function saveAssumption(a, status, comment) {
+    const key = assumptionKey(a);
+    if (status !== "rejected") drafts.delete(key);
+    const label = { hypothesis: "取り消し", confirmed: "合っている", rejected: "違う" }[status];
+    inputs.save(key, "/api/assumption", { id: a.id, rev: a.rev, status, comment }, [a.id, label, comment].filter(Boolean).join(" "));
+  }
+
+  // Provisional values are details the agent settled on its own: the person marks the ones
+  // that are wrong, then accepts the rest shown here in one go. Each is saved as its own
+  // verdict, so any of them can still be changed or taken back before sending.
+  function acceptRest(key, assumptions) {
+    const rest = assumptions.filter((a) => a.status === "hypothesis" && /^暫定値\s*[:：]/.test(a.text));
+    if (!rest.length) return null;
+    return h(
+      "div",
+      { class: "sb-accept-rest" },
+      h("p", { class: "sb-item-note", text: "直したい暫定値に「違う」を付けてから押すと、残りをまとめて「合っている」にします。" }),
+      h("button", {
+        class: "sb-choice",
+        type: "button",
+        text: `残りの暫定値 ${rest.length} 件はこのままでよい`,
+        dataset: { key: `accept:${key}` },
+        onclick: () => {
+          // A verdict still on its way to the server is the person's latest word: leave it.
+          for (const a of rest) if (!inputs.busy(assumptionKey(a))) saveAssumption(a, "confirmed");
+        },
+      }),
+    );
+  }
+
   function assumptionItem(a) {
-    const key = `a:${a.id}:${a.rev}`;
-    const save = (status, comment) => {
-      if (status !== "rejected") drafts.delete(key);
-      const label = { hypothesis: "取り消し", confirmed: "合っている", rejected: "違う" }[status];
-      inputs.save(key, "/api/assumption", { id: a.id, rev: a.rev, status, comment }, [a.id, label, comment].filter(Boolean).join(" "));
-    };
+    const key = assumptionKey(a);
+    const save = (status, comment) => saveAssumption(a, status, comment);
     const verdict = (status, text, suffix) => choiceButton(
       key,
       () => toggleState(a, inputs.saving(key), "status", status, "hypothesis"),
@@ -492,7 +529,7 @@ import { pendingInputs, toggleState } from "./inputs.js";
     return h(
       "div",
       { class: "sb-items" },
-      assumptions.length ? h("div", { class: "sb-group" }, h("h3", { text: assumptionTitle }), h("ul", {}, assumptions.map(assumptionItem))) : null,
+      assumptions.length ? h("div", { class: "sb-group" }, h("h3", { text: assumptionTitle }), h("ul", {}, assumptions.map(assumptionItem)), acceptRest(key, assumptions)) : null,
       open.length ? h("div", { class: "sb-group" }, h("h3", { text: questionTitle }), h("ul", {}, open.map(questionItem))) : null,
       decisions.length ? h("div", { class: "sb-group" }, h("h3", { text: "この図の、確かめていない決定" }), h("ul", { class: "sb-plain-list" }, decisions.map((d) => decisionRow(d, false)))) : null,
       closed.length
@@ -857,20 +894,25 @@ import { pendingInputs, toggleState } from "./inputs.js";
       render();
       return;
     }
-    const result = await post("/api/request-spec", { jira }, 30000);
+    // What is written in the comment field goes with the request, like the unsent answers.
+    const comment = el.comment.value.trim();
+    const result = await post("/api/request-spec", { jira, comment, context: TAB_LABEL.spec }, 30000);
     requestingSpec = false;
+    if (result.result === "requested" && el.comment.value.trim() === comment) el.comment.value = "";
     if (result.ok === false) showLocal(result.message || "依頼できませんでした。", "error");
     else if (result.result === "unavailable") showLocal("いまの内容では、仕様は生成不可です。", "error");
     else localMessage = null;
     render();
   }
 
+  const carriedNote = (count) => `未送信の回答やコメント ${count} 件も、一緒に送ります。`;
+
   function specRequestBlock(spec) {
     if (spec?.status === "confirmed") return null;
     const request = board.specRequest;
     if (jiraValue === null) jiraValue = request?.jira || "";
     const waitingForAgent = request?.state === "requested";
-    const unsent = unsentCount();
+    const carried = pendingCount();
     const input = h("input", {
       class: "sb-text-input sb-jira",
       id: "spec-jira",
@@ -924,7 +966,7 @@ import { pendingInputs, toggleState } from "./inputs.js";
           onclick: requestSpec,
         }),
       ),
-      unsent && !waitingForAgent ? h("p", { class: "sb-item-note", text: `未送信の回答 ${unsent} 件も、一緒に送ります。` }) : null,
+      waitingForAgent ? null : h("p", { class: "sb-item-note", hidden: !carried, dataset: { carried: "" }, text: carriedNote(carried) }),
     );
   }
 
@@ -1086,8 +1128,13 @@ import { pendingInputs, toggleState } from "./inputs.js";
       if (approve) approve.disabled = approvingSpec || count > 0;
       const warning = el.main.querySelector("[data-unsent]");
       if (warning) warning.hidden = !count;
+      const carried = el.main.querySelector("[data-carried]");
+      if (carried) {
+        carried.hidden = !count;
+        carried.textContent = carriedNote(count);
+      }
     }
-    el.send.disabled = sending || count === 0;
+    el.send.disabled = sending || lost || count === 0;
     el.send.textContent = count ? `回答を送る（${count}）` : "回答を送る";
     const failed = inputs.failure();
     if (failed) {
@@ -1105,7 +1152,7 @@ import { pendingInputs, toggleState } from "./inputs.js";
       el.status.replaceChildren(
         `${message} 未保存の入力`, countNode,
         h("input", { class: "sb-text-input", type: "text", readonly: true, value: label, "aria-label": "未保存の入力" }),
-        h("button", { class: "sb-choice", type: "button", text: "再保存", disabled: disabled || status === 404 || status === 409, onclick: () => inputs.save(key, path, body, label) }),
+        h("button", { class: "sb-choice", type: "button", text: "再保存", disabled: disabled || lost || status === 404 || status === 409, onclick: () => inputs.save(key, path, body, label) }),
         h("button", { class: "sb-choice", type: "button", text: "破棄", disabled, onclick: () => {
           inputs.discard(key);
           drafts.delete(key);
@@ -1115,7 +1162,7 @@ import { pendingInputs, toggleState } from "./inputs.js";
       return;
     }
     shownFailure = null;
-    const shown = localMessage || serverStatus;
+    const shown = lost ? { message: LOST_MESSAGE, state: "error" } : localMessage || serverStatus;
     el.status.textContent = shown.message || (count ? "送るまでエージェントには届きません。" : "");
     el.status.dataset.state = shown.state || "idle";
   }
@@ -1352,7 +1399,11 @@ import { pendingInputs, toggleState } from "./inputs.js";
         agent = { busy: false, intent: "", since: null };
         renderBusy();
       }
-      if (failures >= 3) showLocal("ボードとの接続が切れました。パネルを開き直してください。", "error");
+      // Refused (403 after a switch), the browser gives up at once and never retries.
+      if (source.readyState === EventSource.CLOSED) {
+        lost = true;
+        renderSend();
+      } else if (failures >= 3) showLocal("ボードとの接続が切れました。パネルを開き直してください。", "error");
     };
   }
 

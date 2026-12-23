@@ -543,8 +543,8 @@ test("submit sends one prompt with answers, verdicts and the comment", async () 
     // Nor to ask a fixed number of questions: only the forks, details as provisional values.
     assert.ok(prompt.includes("（0〜3 問。なければ出さない）"));
     assert.ok(prompt.includes("細部は質問にせず、暫定値の一覧にする。"));
-    assert.ok(prompt.includes("一覧を確認した"));
-    assert.ok(prompt.includes("確認が明示されなければ、未判定の暫定値は hypothesis のまま"));
+    assert.ok(prompt.includes("「残りの暫定値 N 件はこのままでよい」を押してもらう"));
+    assert.ok(prompt.includes("補足に「一覧を確認した」と書かれたときも確認とみなす。どちらもなければ、未判定の暫定値は hypothesis のまま"));
     assert.match(prompt, /get_board でその仮定を確認し、必ず現在の rev と一緒に status: "confirmed"/);
     assert.ok(!prompt.includes("2〜3 問"));
     assert.ok(!prompt.includes("この図で合っている"), "no word on checked drawings when none was checked");
@@ -1661,6 +1661,12 @@ test("仕様を出す: the board itself answers 生成不可 when the model is p
     assert.deepEqual(body.reasons, ["保留が多すぎます。未確認が 6 件あり、確かめたもの（1 件）より多く残っています。"]);
     assert.equal(session.sent.length, sentBefore);
 
+    // Provisional values can be accepted in one go: the reason says so, and the comment stays behind.
+    await board.update({ assumptions: [{ id: "P1", ref: "S", text: "暫定値: 期限は 14 日" }] });
+    body = await (await board.post("/api/request-spec", { jira: "NO-JIRA", comment: "一覧を確認した" })).json();
+    assert.match(body.reasons[0], /うち 1 件は暫定値で、図の下の「残りの暫定値…はこのままでよい」/);
+    assert.equal(session.sent.length, sentBefore);
+
     // An as-is drawing does not stand in for the scope of what is to be built.
     const asIsOnly = await openBoard("early-spec-asis");
     await asIsOnly.update({ diagrams: [{ id: "S-asis", kind: "S", asIs: true, mermaid: "flowchart TB\n  a --> b" }, { id: "U", kind: "U", mermaid: "flowchart LR\n  a --> b" }], decisions: [{ id: "K1", text: "x", confidence: "confirmed" }] });
@@ -1684,7 +1690,7 @@ test("仕様を出す: a ready board asks the agent, carrying unsent answers, an
     assert.equal((await board.post("/api/request-spec", { jira: "../x" })).status, 409);
 
     const sentBefore = session.sent.length;
-    const res = await board.post("/api/request-spec", { jira: "abc-77" });
+    const res = await board.post("/api/request-spec", { jira: "abc-77", comment: "一覧を確認した。期限は 7 日に", context: "仕様" });
     assert.deepEqual(await res.json(), { ok: true, result: "requested", path: null });
     assert.equal(session.sent.length, sentBefore + 1);
     const { prompt, displayPrompt } = session.sent.at(-1);
@@ -1696,6 +1702,8 @@ test("仕様を出す: a ready board asks the agent, carrying unsent answers, an
     assert.doesNotMatch(prompt, /\.github\/specs|docs\/specs/);
     assert.ok(prompt.includes('spec: { path: "<実際の仕様の相対パス>" }'));
     assert.ok(prompt.includes("- [Q1] どこから申請しますか？（対象の図: S） → 「画面」"), "unsent answers go along");
+    assert.ok(prompt.includes("## 補足・指摘（表示中: 仕様）\n一覧を確認した。期限は 7 日に\n"), "so does the comment");
+    assert.match(prompt, /1\. 上の回答と補足・指摘、.*「一覧を確認した」とあれば.*現在の rev/);
     assert.ok(prompt.includes('specRequest: { result: "unavailable", reasons: [...] }'));
     assert.ok(prompt.includes("「7. 途中で出力を頼まれたとき」"));
     assert.ok(prompt.includes("1 件 1 文で 5 件まで"));
